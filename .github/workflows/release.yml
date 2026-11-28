@@ -64,7 +64,8 @@ jobs:
           open('dist/SHA256SUMS.txt', 'w', newline='\n').write(f'{h}  SkiEO-Map-Creator.exe\n')
           tag = os.environ.get('TAG', '')
           log = open('CHANGELOG.md', encoding='utf-8').read()
-          m = re.search(rf'^## {re.escape(tag)}\b.*?\n(.*?)(?=^## |\Z)', log, re.S | re.M) if tag else None
+          # the "## vX.Y.Z" section the version check asked for, also for a tag typed without its v (1.9.0 lost its notes)
+          m = re.search(rf'^## v{re.escape(tag.lstrip("v"))}\b.*?\n(.*?)(?=^## |\Z)', log, re.S | re.M) if tag else None
           run = '${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}'
           notes = (m.group(1).strip() + '\n\n' if m else '') + (
               '### Download\n**SkiEO-Map-Creator.exe** (Windows 10/11): one file, no install. Windows may warn because '
