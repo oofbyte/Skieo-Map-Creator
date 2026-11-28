@@ -2,7 +2,7 @@
 
 Maps made with an older version show **Rebuild recommended** in My Maps: one click on Rebuild gives them the fixes.
 
-## Unreleased
+## v1.11.0
 - **Lidar terrain outside the US.** Maps outside the US used about 30 m elevation everywhere; now they take each
   country's own open terrain model where there is one, 0.25 to 10 m and bare earth (no forest or buildings in the
   ground): the Alps (Switzerland, France, Austria, Germany, Italy, Slovenia), Scandinavia, Spain and Portugal, the UK,
