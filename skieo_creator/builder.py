@@ -343,6 +343,8 @@ def terrain_files(H, fr, gd, names, biome, peak_m, base_m, cancel, progress, wit
     ue = mf.patch_frame(umap, ue, H)
     ue = patch_environment(umap, ue, peak_m, base_m, preview_pose(fr)[0])
     ue = map_guids(ue, gd['guids'], names.slug)
+    if gd.get('winter_layout'):
+        um, ue = gamedata.winter_map(um, ue)
     progress(1.0, 'Terrain done')
     return um, ue, bytes(out)
 
@@ -687,3 +689,4 @@ def _build(spec, dem, game, out_dir, cancel, progress):
                            trees=len(recs) // trees.STRIDE, species=counts, base_rc=[row, col], snow_piles=bool(shell),
                            lifts=len(pl['lifts']) if pl else 0, trails=len(pl['trails']) if pl else 0,
                            glades=pl['skipped'].get(resort.GLADE, 0) if pl else 0, tree_check=pl['tree_check'] if pl else None))
+

@@ -30,14 +30,15 @@ C = 'SkiResortSimulator/Content/'
 TEMPLATE_SLUG = 'maptemplate000'
 STOCK_MAP = 'Map_mad_river_glen_real'
 # the game assets the template refers to: /Game/<path>.<extension>
+SNOW_MATERIAL = 'Materials/Snow/M_Snow.uasset'
 GAME_ASSETS = ['Materials/Terrain/M_Terrain.uasset', 'Materials/Terrain/M_StriatedRock.uasset',
-               'Materials/Snow/M_Snow.uasset', 'Materials/MPC_Weather.uasset', 'Core/BP_SkiResortGameMode.uasset',
+               'Materials/MPC_Weather.uasset', 'Core/BP_SkiResortGameMode.uasset',
                'Maps/Map_Shared.umap', 'Data/DA_BiomeSettings_Northeast.uasset']
 FILTERS = ['Maps/Generated/%s.' % STOCK_MAP, 'DA_TreeSpecies_', 'DA_BiomeSettings_'] + [
-    a.rsplit('.', 1)[0] + '.' for a in GAME_ASSETS if not a.startswith('Data/DA_BiomeSettings_')]
+    a.rsplit('.', 1)[0] + '.' for a in GAME_ASSETS + [SNOW_MATERIAL] if not a.startswith('Data/DA_BiomeSettings_')]
 REQUIRED = [C + 'Maps/Generated/%s.%s' % (STOCK_MAP, e) for e in ('umap', 'uexp')] + [C + a for a in GAME_ASSETS] + [
     'scriptobjects.bin']
-FORMAT = 3                                   # bump when the cached layout or the checks change
+FORMAT = 4                                   # bump when the cached layout or the checks change
 NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 _template = None
 
@@ -162,7 +163,10 @@ class GameData:
         umap = (g / 'Maps/Generated' / (STOCK_MAP + '.umap')).read_bytes()
         uexp = (g / 'Maps/Generated' / (STOCK_MAP + '.uexp')).read_bytes()
         try:
-            diff = stockcheck.differences(template()['stock_fingerprint'], stockcheck.fingerprint(umap, uexp))
+            expected = template()['stock_fingerprint']
+            actual = stockcheck.fingerprint(umap, uexp)
+            winter = winter_layout(expected, actual)
+            diff = [] if winter else stockcheck.differences(expected, actual)
         except (AssertionError, ValueError, KeyError, IndexError, struct.error) as e:     # a map it can't even read
             diff = ['%s: %s' % (type(e).__name__, e)]
         if diff:
@@ -187,7 +191,8 @@ class GameData:
         if not species or not biome_species:
             raise GameDataError('Tree data was not found in this game version.')
         return dict(format=FORMAT, fingerprint=self.fp, species={k: [list(v) for v in vs] for k, vs in species.items()},
-                    biomes=biome_species, snow_piles=self._shells_ok(root))
+                    biomes=biome_species, winter_layout=winter,
+                    snow_piles=not winter and self._shells_ok(root))
 
     @staticmethod
     def _shells_ok(root):
@@ -195,7 +200,7 @@ class GameData:
         working template; otherwise maps are still built, with white ground only"""
         from . import shells
         import numpy as np
-        if not (Path(root) / C / 'Materials/Snow/M_Snow.uasset').is_file():
+        if not (Path(root) / C / SNOW_MATERIAL).is_file():
             log.warning('M_Snow not found: snow piles off')
             return False
         try:
@@ -232,10 +237,122 @@ class GameData:
                     scriptobjects=(Path(root) / 'scriptobjects.bin').read_bytes())
 
     def files(self):
-        return self._files(self.dir)
+        return dict(self._files(self.dir), winter_layout=bool(self.info and self.info.get('winter_layout')))
 
     def species(self):
         return {k: [tuple(v) for v in vs] for k, vs in self.info['species'].items()}
 
     def biome_species(self, biome):
         return self.info['biomes'].get(biome, [])
+
+
+# The December map layout removed the snow actor, its root and 64 meshes.
+# Match the entire stock fingerprint. Never assume an unknown change is safe.
+def winter_layout(expected, actual):
+    winter = dict(expected)
+    winter.pop('SnowShellActor', None)
+    winter.pop('StaticMeshComponent', None)
+    winter['SceneComponent'] = [3, ['05020103', '2c01', '9a0301']]
+    winter['LevelEnvironmentSettings'] = [1, ['00060404010a05063903']]
+    return actual == winter and 'SnowShellActor' in expected
+
+
+def winter_map(umap, uexp):
+    """Convert the creator's 1.11 template after its terrain writers have finished.
+    All indices here are one-based package indices in that specific template.
+    Only edit known object fields: terrain bytes can look like object references.
+    """
+    f, _, _, _ = lh.parse(umap)
+    def field(key):
+        return f[key][1]
+    eo, po, ro = map(field, ('exports_offset', 'preload_offset', 'data_resource_offset'))
+    rows = stockcheck.exports(umap)
+    if (len(rows) != 3184 or field('depends_offset') != eo + 96 * len(rows)
+            or field('imports_count') != 196 or sum(r[2] for r in rows) != len(uexp)
+            or any(umap[field('depends_offset'):po])):
+        raise ValueError('Unexpected map template tables')
+    removed = {3099, *range(3101, 3166)}
+    if (rows[3098][:2] != ('SceneComponent', 'SceneRoot') or rows[3100][0] != 'SnowShellActor'
+            or any(c != 'StaticMeshComponent' for c, *_ in rows[3101:3165])):
+        raise ValueError('Unexpected snow component layout')
+    def remap(v):
+        if v in removed:
+            raise ValueError('Unexpected snow reference %d' % v)
+        return v - 66 if v >= 3166 else 3099 if v == 3100 else v
+    def patch(data, pos, valid):
+        v, = struct.unpack_from('<i', data, pos)
+        if v not in valid:
+            raise ValueError('Unexpected map reference %d at %d' % (v, pos))
+        struct.pack_into('<i', data, pos, remap(v))
+
+    header = bytearray(umap[:eo])
+    # Preserve import numbering for existing writers. Alias unused snow imports
+    # to equivalent live import records so the loader never requests old packages.
+    io = field('imports_offset')
+    for dst, src in [(23, 24), (124, 125), (126, 192), (34, 35), (45, 48)] + [
+            (i, 48) for i in range(50, 114)] + [(i, 35) for i in range(127, 191)]:
+        a, b = io + (dst - 1) * 32, io + (src - 1) * 32
+        header[a:a+32] = header[b:b+32]
+    table, payload, deps = bytearray(), bytearray(), []
+    for idx, (cls, name, size, off) in enumerate(rows, 1):
+        if idx in removed:
+            continue
+        p = eo + 96 * (idx - 1)
+        row = bytearray(umap[p:p+96])
+        data = bytearray(uexp[off:off+size])
+        for pos in range(0, 16, 4):
+            struct.pack_into('<i', row, pos, remap(struct.unpack_from('<i', row, pos)[0]))
+        if cls == 'Level':
+            if struct.unpack_from('<i', data, 38)[0] != 6 or struct.unpack_from('<i', data, 58)[0] != 3101:
+                raise ValueError('Unexpected level actors')
+            struct.pack_into('<i', data, 38, 5)
+            del data[58:62]
+            for pos in (30, 42, 54):
+                patch(data, pos, (3184, 3184, 3166))
+        elif cls == 'LevelEnvironmentSettings':
+            if data[:8].hex() != '000a010a05083903' or struct.unpack_from('<i', data, 89)[0] != 3101:
+                raise ValueError('Unexpected environment settings')
+            patch(data, 85, (3166,))
+            del data[89:93]
+            data[:8] = bytes.fromhex('00060404010a05063903')
+        elif cls in ('LandscapeComponent', 'LandscapeMaterialInstanceConstant', 'LandscapeTextureStorageProviderFactory'):
+            pos = {'LandscapeComponent': {377: 303, 375: 301, 373: 299, 343: 293}.get(size),
+                   'LandscapeMaterialInstanceConstant': 34, 'LandscapeTextureStorageProviderFactory': 10078}[cls]
+            if pos is None:
+                raise ValueError('Unexpected landscape component size')
+            patch(data, pos, range(3167, 3183))
+        elif cls == 'ProceduralMeshComponent':
+            patch(data, len(data) - 12, (3100,))
+        elif cls == 'TerrainSkirtActor':
+            for pos in (12, 20):
+                patch(data, pos, (3100,))
+        first, *counts = struct.unpack_from('<5i', row, 76)
+        new_first = len(deps)
+        for j, count in enumerate(counts):
+            group = struct.unpack_from('<%di' % count, umap, po + first * 4)
+            first += count
+            kept = [remap(x) for x in group if x not in removed]
+            counts[j] = len(kept)
+            deps.extend(kept)
+        struct.pack_into('<5i', row, 76, new_first, *counts)
+        struct.pack_into('<qq', row, 28, len(data), len(payload))
+        table.extend(row)
+        payload.extend(data)
+    count = len(table) // 96
+    end = eo + len(table)
+    preload = end + count * 4 + 4
+    resource = preload + len(deps) * 4
+    total = resource + len(umap) - ro
+    for pos in range(36, len(table), 96):
+        struct.pack_into('<q', table, pos, total + struct.unpack_from('<q', table, pos)[0])
+    for key, value in dict(total_header_size=total, exports_count=count, cell_imports_offset=end,
+                           cell_exports_offset=end, depends_offset=end, asset_registry_offset=preload-4,
+                           preload_offset=preload, preload_count=len(deps), data_resource_offset=resource,
+                           bulk_data_start=total+len(payload)).items():
+        struct.pack_into('<q' if key == 'bulk_data_start' else '<i', header, f[key][0], value)
+    header.extend(table)
+    header.extend(bytes(count * 4 + 4))
+    header.extend(struct.pack('<%di' % len(deps), *deps))
+    header.extend(umap[ro:])
+    return bytes(header), bytes(payload)
+
