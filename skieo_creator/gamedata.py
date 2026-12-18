@@ -216,3 +216,75 @@ class GameData:
 
     def biome_species(self, biome):
         return self.info['biomes'].get(biome, [])
+
+
+
+def preserve_terrain_shaders(game_folder, utoc, material_path):
+    """Restore stock terrain shader dependencies omitted by legacy conversion.
+    Read hashes from the player's own game. Never ship game shaders in this app.
+    """
+    import re
+    with tempfile.TemporaryDirectory(prefix='shader_refs_', dir=Path(utoc).parent) as td:
+        work = Path(td)
+        src = _base_inputs(game_folder, work)
+        listing = run_retoc(['list', '--path', '--store', src]).stdout
+        match = re.search(r'Content/Maps/Generated/' + re.escape(STOCK_MAP) +
+                          r'\.umap\s+"StoreEntry \{(.*?)\}"', listing, re.S)
+        if not match:
+            raise GameDataError('Could not find stock terrain shader dependencies.')
+        hashes = re.findall(r'FSHAHash\(([0-9A-Fa-f]{40})\)', match.group(1))
+        if not hashes:
+            raise GameDataError('Stock terrain shader dependencies are empty.')
+        raw = work / 'raw'
+        run_retoc(['unpack-raw', utoc, raw])
+        manifest = json.loads((raw / 'manifest.json').read_text(encoding='utf-8'))
+        paths_map = manifest['chunk_paths']
+        matches = [chunk for chunk, path in paths_map.items()
+                   if path.endswith(material_path.replace('/Game/', '/Content/') + '.uasset')]
+        headers = list((raw / 'chunks').glob('*00000006'))
+        if len(matches) != 1 or len(headers) != 1:
+            raise GameDataError('Unexpected generated terrain container layout.')
+        package_id = int.from_bytes(bytes.fromhex(matches[0])[:8], 'little')
+        hp = headers[0]
+        header = bytearray(hp.read_bytes())
+        magic, version = struct.unpack_from('<II', header)
+        if magic != 0x496f436e or version not in (3, 4, 5):
+            raise GameDataError('Unsupported shader dependency container version.')
+        count, = struct.unpack_from('<I', header, 16)
+        ids = struct.unpack_from('<%dQ' % count, header, 20)
+        position = ids.index(package_id)
+        size_at = 20 + 8 * count
+        old_size, = struct.unpack_from('<I', header, size_at)
+        buffer_at = size_at + 4
+        buffer_end = buffer_at + old_size
+        slot = buffer_at + 16 * position + 8
+        old_count, = struct.unpack_from('<I', header, slot)
+        if old_count:
+            raise GameDataError('Generated terrain already has shader dependencies.')
+        extra = b''.join(bytes.fromhex(h) for h in dict.fromkeys(hashes))
+        # CArrayView serializes count first, followed by a relative offset.
+        struct.pack_into('<II', header, slot, len(extra) // 20, buffer_end - slot)
+        struct.pack_into('<I', header, size_at, old_size + len(extra))
+        if version == 5:
+            # The trailing serial-info offset is absolute from the header start.
+            serial_at = len(header) - 20
+            offset, length = struct.unpack_from('<qq', header, serial_at)
+            if offset != serial_at + 16 or length != 4:
+                raise GameDataError('Unexpected soft-package reference layout.')
+            struct.pack_into('<q', header, serial_at, offset + len(extra))
+        header[buffer_end:buffer_end] = extra
+        hp.write_bytes(header)
+        packed = work / 'packed'
+        packed.mkdir()
+        rebuilt = packed / Path(utoc).name
+        run_retoc(['pack-raw', raw, rebuilt])
+        container_id, = struct.unpack_from('<Q', header, 8)
+        toc = rebuilt.read_bytes()
+        if len(toc) < 64 or toc[:16] != b'-==--==--==--==-':
+            raise GameDataError('Repacked container has an invalid TOC header.')
+        packed_id, = struct.unpack_from('<Q', toc, 56)
+        if packed_id != container_id:
+            raise GameDataError('Repacked container ID does not match its header.')
+        for suffix in ('.utoc', '.ucas'):
+            os.replace(rebuilt.with_suffix(suffix), Path(utoc).with_suffix(suffix))
+        log.info('Restored %d stock terrain shader dependencies', len(extra) // 20)
