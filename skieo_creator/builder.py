@@ -625,6 +625,7 @@ def _build(spec, dem, game, out_dir, cancel, progress):
         pak_dir = work / 'pak'
         pak_dir.mkdir()
         gamedata.run_retoc(['to-zen', '--version', 'UE5_7', legacy, pak_dir / (names.pak + '.utoc')])
+        gamedata.preserve_terrain_shaders(game.game_folder, pak_dir / (names.pak + '.utoc'), names.p_mat)
         produced = [names.pak + e for e in ('.pak', '.ucas', '.utoc')]
         for f in produced:
             if not (pak_dir / f).is_file():
