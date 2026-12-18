@@ -555,7 +555,7 @@ class Api:
         if not pv or abs(pv['lat'] - float(params['lat'])) > 1e-7 or abs(pv['lon'] - float(params['lon'])) > 1e-7 \
                 or abs(pv['size_km'] - float(params['size_km'])) > 1e-9:
             raise UserError('The area changed since the terrain preview. Press "Load terrain" again first.')
-        biome = params.get('biome')
+        biome = biomes.canonical(params.get('biome'), pv['lat'], pv['lon'])
         if biome not in biomes.BIOMES:
             raise UserError('Pick a biome.')
         osm = pv.get('osm') if params.get('osm') else None
@@ -686,7 +686,7 @@ class Api:
         installed = bool(m) and all((self._game.mods / f).is_file() for f in m['files']) \
             and (outdated or m.get('format') in install.FORMATS)
         s = rec['spec']
-        biome = biomes.RENAMED.get(s['biome'], s['biome'])
+        biome = biomes.canonical(s['biome'], s['lat'], s['lon'])
         # the game shows no trees on a map over its limit unless Oof's Tree Limit is on (Experimental mode)
         needs_tree_mod = int(rec.get('stats', {}).get('trees', 0)) > install.GAME_TREE_LIMIT \
             and not (self._game and install.tree_mod_on(self._game.folder))
@@ -750,7 +750,7 @@ class Api:
         def work(job):
             self._prepare(job, 0.0, 0.05)
             s = dict(rec['spec'], version=int(rec.get('version', 1)) + 1)
-            s['biome'] = biomes.RENAMED.get(s['biome'], s['biome'])
+            s['biome'] = biomes.canonical(s['biome'], s['lat'], s['lon'])
             d = None
             try:                                            # the heights it was built with (if it was built since
                                                             # they are kept: older maps load their sources again)
