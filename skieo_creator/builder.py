@@ -68,14 +68,16 @@ ENTRY_FORMAT = 5                                 # 4 (1.10): the entry may name 
 #  12 (1.10.0): made from the Map Creator's own template, not a copy of a game map; no starting save (as the game's maps)
 #  13 (1.12.0): the template of the game's December 2026 update (CL9596: glaciers, no snow shells)
 RECIPE = 13
-RECIPE_OSM = 17                                   # with the real trails and lifts: 9 (1.6.1) without the glades,
+RECIPE_OSM = 18                                   # with the real trails and lifts: 9 (1.6.1) without the glades,
                                                   # 10 (1.6.2) a run drawn twice in OSM built once, 11 (1.7.2) the
                                                   # forest round the resort follows the real tree cover, 12 (1.7.3)
                                                   # trail curves follow bends (no folded loops), 13 (1.8.0) the new
                                                   # forests, and each run as wide as its real cut through the forest,
                                                   # 14 (1.8.1) dead trees and krummholz one by one, 15 (1.8.2) the
                                                   # tree budget, 16 (1.10.0) the template, a starting save of its own,
-                                                  # 17 (1.12.0) the template of the game's CL9596
+                                                  # 17 (1.12.0) the template of the game's CL9596, 18 (1.13.0) the
+                                                  # game's surface lifts (T-bars, platters, rope tows and carpets were
+                                                  # chairs), lifts open 9:00-16:00 like the game's new ones
 BUILD_LOCK = threading.Lock()                     # frame.py holds the map frame globally: one build at a time
 
 
@@ -331,6 +333,14 @@ def terrain_material(gd, names):
     stock map in the player's game (terrain_material.py), with this Map Creator's material settings"""
     ua, ue = tmat.extract(gd['stock_umap'], gd['stock_uexp'], names.p_mat)
     return matp.set_scalars(ua, ue, MATERIAL_OVERRIDES)
+
+
+def material_signature(gd):
+    """what a map's terrain material is made of: the game's compiled instance (it changes when a game update recompiles
+    the game's shaders; a map made before then shows dark grey ground without snow until it is rebuilt) and this Map
+    Creator's settings for it. Kept in map.json; gamedata keeps the current one"""
+    s = tmat.signature(gd['stock_umap'], gd['stock_uexp']) + repr(sorted(MATERIAL_OVERRIDES.items()))
+    return hashlib.sha1(s.encode()).hexdigest()[:16]
 
 
 # Terrain material settings for real-world mountains. M_Terrain's scalar defaults (cooked material, game build
@@ -643,6 +653,7 @@ def _build(spec, dem, game, out_dir, cancel, progress):
              peak_ft, vert_ft, len(recs) // trees.STRIDE)
     progress(1.0, 'Map built')
     return dict(files=produced, entry=entry_spec(names, spec['name'], spec['biome'], stats, start_save=bool(pl)), preview=img,
+                material=material_signature(gd),
                 stats=dict(peak_ft=peak_ft, vert_ft=vert_ft, base_ft=int(round(base_m * 3.28084)),
                            trees=len(recs) // trees.STRIDE, species=counts, base_rc=[row, col],
                            lifts=len(pl['lifts']) if pl else 0, trails=len(pl['trails']) if pl else 0,

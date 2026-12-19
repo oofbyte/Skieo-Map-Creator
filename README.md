@@ -28,7 +28,8 @@ Fan-made; not affiliated with or endorsed by the developers of Ski-E-O!.
   30 m where no open model exists.
 - **Real trails and lifts.** Switch on **Real trails and lifts** and the ski area's runs and lifts from
   OpenStreetMap are built into the map, ready when you start a New Game, each run as wide as its real cut through
-  the forest. Near the runs the forest follows the real tree cover, so open bowls stay open and glades stay wooded.
+  the forest; T-bars, platters, rope tows and magic carpets become the game's own surface lifts. Near the runs the
+  forest follows the real tree cover, so open bowls stay open and glades stay wooded.
 - **A forest that fits.** The tree species of the game's own maps of the region, mixed and grouped in stands the way
   they are there, with conifers near the summits, up to the treeline, and a tree limit for slower PCs. A map keeps
   at most 1.5 million trees and canopies, about what the game's own biggest maps have, so it runs as smoothly: a
@@ -130,6 +131,14 @@ sources change later; to get a finer model for a map made before, create it agai
 - **The game crashes when it loads a custom map** (since its December 2026 update, CL9596). The map was made with a
   Map Creator before 1.12. My Maps marks such maps **Rebuild needed** and keeps them out of the game's map list:
   rebuild them.
+- **A custom map's ground is dark grey, without snow, after a game update.** Some game updates (two in December 2026)
+  recompile the game's shaders, and the ground of a map built before can't load its material any more. Since 1.13
+  the Map Creator rebuilds your installed maps by itself after such an update (each takes about as long as when you
+  made it) and installs them once the game is closed: open it after each game update and keep it open until the game
+  is closed, or open it again with the game closed. Maps that aren't installed are rebuilt when you install them.
+- **The game's Mods screen lists your maps under "Installed by another mod manager".** That is how the game shows
+  maps the Map Creator installed; they aren't Steam Workshop items and need nothing there. If the game turned a map
+  off after it stopped the game, install it again in My Maps.
 - **A big map runs slowly.** The game draws every tree, with its shadow and its sway in the wind, on every frame,
   however far away, so its frame rate goes with the number of trees: Sun Peaks at 14 km with 3.6 million ran at half
   the frame rate of a normal map. Maps built since 1.8.2 keep at most 1.5 million trees and canopies, about what the

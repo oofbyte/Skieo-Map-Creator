@@ -6,9 +6,10 @@ piste:name). This module fetches them for the map's square (Overpass API) and tu
 records, so a new game on the map starts with the real resort already built:
 
   lifts   -> LiftSaveData: the closest stock lift (a detachable six -> High-Speed Six, a fixed quad -> fixed quad,
-             a gondola -> Gondola, a cable car -> Aerial Tram; drag lifts, which the game doesn't have, -> fixed
-             chairs), straight from the bottom station to the top, towers spaced and sized like the game places them,
-             a queue line, hubs shared by terminals close together (and with the ticket office)
+             a gondola -> Gondola, a cable car -> Aerial Tram; a T-bar -> T-Bar, a platter -> Platter, a rope tow ->
+             Rope Tow, a magic carpet -> Magic Carpet), straight from the bottom station to the top, towers spaced
+             and sized like the game places them, a queue line, hubs shared by terminals close together (and with the
+             ticket office)
   trails  -> TrailInfo: named, with the player-rated difficulty from piste:difficulty, as the game's own chain of
              quadratic curves (~100 m each) along the piste; piste areas become bowls
   trees   -> none on the trails or under the lifts (clear_mask() for the forest), and the game's cleared zones in the
@@ -53,18 +54,29 @@ CACHE = paths.APP_DIR / 'cache' / 'osm'
 CACHE_DAYS = 7
 
 # the game's stock lifts (DT_BuildingEconomy row): blueprint, name (as in the build menu), build cost, daily operating
-# cost, tower spacing (m), tower height range (cm), tree clearing radius (cm)
+# cost, tower spacing (m), tower height range (cm), tree clearing radius (cm), cable clearance over the ground (cm),
+# tree clearing radius round the stations (cm), shortest lift (m; the game's own placing limits are not checked on
+# loading a save). The surface lifts (since CL9596): the T-bar's and platter's towers are the single chair's, every
+# 25-50 m with the cable 7.5 m up (their blueprints'); rope tows and carpets follow the ground (the game's tower
+# spacing for them: 100 km); the clearing is the game's narrowest (5 m each side, their carriers are small)
 LIFTS = {
-    'OnePersonFixed': ('/Game/Blueprints/Lifts/BP_FixedChair1', '1-Person Fixed Grip', 12500, 60, 50, 1350, 3000, 1223),
-    'TwoPersonFixed': ('/Game/Blueprints/Lifts/BP_FixedChair2', '2-Person Fixed Grip', 39000, 195, 50, 1100, 3000, 1250),
-    'FourPersonFixed': ('/Game/Blueprints/Lifts/BP_FixedChair4', '4-Person Fixed Grip', 118000, 590, 50, 1150, 3000, 1300),
-    'HighSpeedQuad': ('/Game/Blueprints/Lifts/BP_HighSpeedQuad', 'High-Speed Quad', 381000, 1905, 50, 1300, 3039, 1300),
-    'HighSpeedSix': ('/Game/Blueprints/Lifts/BP_HighSpeedSix', 'High-Speed Six', 1202000, 6000, 50, 1100, 3039, 1400),
-    'Gondola': ('/Game/Blueprints/Lifts/BP_Gondola', 'Gondola', 4024000, 20100, 50, 2150, 3039, 1500),
-    'AerialTram': ('/Game/Blueprints/Lifts/BP_AerialTram', 'Aerial Tram', 14199000, 71000, 240, 4451, 4451, 1600),
+    'OnePersonFixed': ('/Game/Blueprints/Lifts/BP_FixedChair1', '1-Person Fixed Grip', 12500, 60, 50, 1350, 3000, 1223, 600, 2200, 60),
+    'TwoPersonFixed': ('/Game/Blueprints/Lifts/BP_FixedChair2', '2-Person Fixed Grip', 39000, 195, 50, 1100, 3000, 1250, 600, 2200, 60),
+    'FourPersonFixed': ('/Game/Blueprints/Lifts/BP_FixedChair4', '4-Person Fixed Grip', 118000, 590, 50, 1150, 3000, 1300, 600, 2200, 60),
+    'HighSpeedQuad': ('/Game/Blueprints/Lifts/BP_HighSpeedQuad', 'High-Speed Quad', 381000, 1905, 50, 1300, 3039, 1300, 600, 2200, 60),
+    'HighSpeedSix': ('/Game/Blueprints/Lifts/BP_HighSpeedSix', 'High-Speed Six', 1202000, 6000, 50, 1100, 3039, 1400, 600, 2200, 60),
+    'Gondola': ('/Game/Blueprints/Lifts/BP_Gondola', 'Gondola', 4024000, 20100, 50, 2150, 3039, 1500, 600, 2200, 60),
+    'AerialTram': ('/Game/Blueprints/Lifts/BP_AerialTram', 'Aerial Tram', 14199000, 71000, 240, 4451, 4451, 1600, 600, 2200, 60),
+    'SurfaceTBar': ('/Game/Blueprints/Lifts/BP_SurfaceTBar', 'T-Bar', 22000, 110, 50, 1350, 3000, 500, 750, 1000, 60),
+    'SurfacePlatter': ('/Game/Blueprints/Lifts/BP_SurfacePlatter', 'Platter', 14000, 70, 50, 1350, 3000, 500, 750, 1000, 50),
+    'SurfaceRopeTow': ('/Game/Blueprints/Lifts/BP_SurfaceRopeTow', 'Rope Tow', 6000, 30, 100000, 0, 0, 500, 0, 1000, 40),
+    'MagicCarpet': ('/Game/Blueprints/Lifts/BP_MagicCarpet', 'Magic Carpet', 9000, 45, 100000, 0, 0, 500, 0, 1000, 15),
 }
-SURFACE = {'t-bar': 'TwoPersonFixed', 'j-bar': 'OnePersonFixed', 'platter': 'OnePersonFixed',
-           'drag_lift': 'OnePersonFixed', 'rope_tow': 'OnePersonFixed', 'magic_carpet': 'OnePersonFixed'}
+# OSM surface lifts -> the game's: a J-bar carries one rider like a platter; a drag lift of no given kind is a T-bar
+# (two riders) unless it carries one or its name says platter / button
+SURFACE = {'t-bar': 'SurfaceTBar', 'j-bar': 'SurfacePlatter', 'platter': 'SurfacePlatter', 'rope_tow': 'SurfaceRopeTow',
+           'magic_carpet': 'MagicCarpet'}
+PLATTER = re.compile(r'platter|button|\bdiscs?\b|teller|\bpoma', re.I)   # not "Discovery"
 KIND_NAME = {'chair_lift': 'Chair', 'gondola': 'Gondola', 'cable_car': 'Tram', 'mixed_lift': 'Chondola',
              't-bar': 'T-Bar', 'j-bar': 'J-Bar', 'platter': 'Platter', 'drag_lift': 'Surface Lift',
              'rope_tow': 'Rope Tow', 'magic_carpet': 'Carpet'}
@@ -74,8 +86,7 @@ RUN_NAME = {'Beginner': 'Green Run', 'Intermediate': 'Blue Run', 'Expert': 'Blac
 WIDTH_M = {'Beginner': 40.0, 'Intermediate': 36.0, 'Expert': 30.0, 'Pro': 26.0}
 EXPRESS = re.compile(r'express|high[ -]?speed|\bhs[q6]?\b|detach|bubble', re.I)
 
-MIN_LIFT_M = 60.0                               # shorter lifts (most magic carpets) are left out
-MAX_LIFT_M = 7500.0
+MAX_LIFT_M = 7500.0                             # (shorter than its LIFTS row's shortest are left out)
 EDGE_M = 60.0                                   # lift stations must be this far inside the square
 CURVE_M = 100.0                                 # trail curve length (the game's are 20-850 m, half 80-150 m)
 # ...shorter round bends: one quadratic curve can't follow more turning than this (or an S-bend), and a curve laid
@@ -94,7 +105,7 @@ TWICE = 'the same run drawn twice'
 STATION_M = 120.0                               # an OSM station this close to a terminal names its hub
 HUB_M = 150.0                                   # terminals this close share a hub (the game: 106 m and 110 m seen)
 OFFICE_HUB_M = 200.0                            # ... and with the ticket office (184 m seen)
-OPEN_HOURS = (9.0, 21.0)                        # what the current game version gives new lifts
+OPEN_HOURS = (9.0, 16.0)                        # what the game gives new lifts since CL9891 (upkeep: open hours only)
 # glades. The satellite thresholds were set on Stratton, Vail, Beaver Creek and Breckenridge against their gladed=yes
 # runs and close-up looks at the imagery: the tree runs found are 0.32-0.90 under trees; cleared runs, even narrow or
 # drawn 15 m off, stay under 0.25 (green runs and roads are left alone: there, crowns over a narrow track read as trees)
@@ -198,7 +209,7 @@ def _clean(s):
 def lift_row(t, europe):
     """OSM aerialway tags -> (game lift row, what the real lift is) or (None, why it is left out)"""
     kind = t.get('aerialway', '')
-    if t.get('disused') == 'yes' or t.get('abandoned') == 'yes' or kind in ('construction', 'proposed', 'disused'):
+    if any(t.get(k) == 'yes' for k in ('disused', 'abandoned', 'demolished')) or kind in ('construction', 'proposed', 'disused'):
         return None, 'not running'
     occs = [_num(x) for x in str(t.get('aerialway:occupancy', '')).split(';')]
     occs = [v for v in occs if v]
@@ -210,12 +221,15 @@ def lift_row(t, europe):
         return ('AerialTram', '%d-person cabins' % occ) if occ and occ >= 20 else ('Gondola', 'gondola')
     if kind == 'mixed_lift':
         return 'HighSpeedSix', 'chairs and cabins'
+    name = ' '.join(t.get(k, '') for k in ('name', 'name:en', 'description'))
     if kind in SURFACE:
         return SURFACE[kind], kind.replace('_', ' ')
+    if kind == 'drag_lift':
+        one = occ == 1 or occ is None and PLATTER.search(name)
+        return ('SurfacePlatter' if one else 'SurfaceTBar'), 'drag lift'
     if kind != 'chair_lift':
         return None, 'aerialway=%s' % (kind or '?')
     det = t.get('aerialway:detachable')
-    name = ' '.join(t.get(k, '') for k in ('name', 'name:en', 'description'))
     if det in ('yes', 'no'):
         detachable = det == 'yes'
     elif EXPRESS.search(name) or t.get('aerialway:bubble') == 'yes' or t.get('aerialway:heating') == 'yes':
@@ -340,9 +354,11 @@ def _bezier(p0, c, p2, step_cm):
 # ---------------------------------------------------------------- planning
 
 def upkeep(l):
-    """what the game charges for the lift every night, open or not: its daily operating cost x (towers + 4) / 8 (read
-    off the game's ledger for 19 lifts)"""
-    return int(LIFTS[l['row']][3] * (len(l['towers']) + 4) / 8.0 + 0.5)        # halves up, like the game
+    """what the game charges for the lift a day (ALiftActor::GetUpkeepForDay, CL9963): its operating cost, the row's
+    daily cost x max(0.6, (towers + 4) / 8) (LiftPricing: 0.5 fixed + 0.5 over 4 reference towers, never under 0.6),
+    for the hours it is open (OPEN_HOURS) out of 24; each step rounded halves up, like the game"""
+    op = int(LIFTS[l['row']][3] * max(0.6, (len(l['towers']) + 4) / 8.0) + 0.5)
+    return int(op * (OPEN_HOURS[1] - OPEN_HOURS[0]) / 24.0 + 0.5)
 
 
 def plan(osm, terrain, skip=(), canopy=None):
@@ -392,8 +408,8 @@ def plan(osm, terrain, skip=(), canopy=None):
             skipped['lift reaching outside the square'] += 1
             continue
         L = math.hypot(*(b - a))
-        if not MIN_LIFT_M <= L <= MAX_LIFT_M:
-            skipped['lift too %s' % ('short' if L < MIN_LIFT_M else 'long')] += 1
+        if not LIFTS[row][10] <= L <= MAX_LIFT_M:
+            skipped['lift too %s' % ('short' if L < LIFTS[row][10] else 'long')] += 1
             continue
         if terrain.z(*a) > terrain.z(*b):
             a, b = b, a
@@ -723,8 +739,10 @@ def _inside(poly, pts):
 
 def _lift_geometry(l, terrain):
     """terminals, towers evenly spaced at most the class's spacing apart along the 3D line (like the game: a 162 m
-    chair gets 3 towers, a 6.4 km gondola 127), heights raised so the cable stays clear of the ground, queue line"""
+    chair gets 3 towers, a 6.4 km gondola 127; none on a rope tow or carpet), heights raised so the cable stays clear
+    of the ground, queue line"""
     spacing, h_lo, h_hi = LIFTS[l['row']][4:7]
+    clearance = LIFTS[l['row']][8]
     a, b = l['a'], l['b']
     za, zb = float(terrain.z(*a)), float(terrain.z(*b))
     L3 = math.hypot(math.hypot(*(b - a)), (zb - za) / 100.0)
@@ -736,12 +754,12 @@ def _lift_geometry(l, terrain):
     ends = [(float(a[0]), float(a[1]), za + 700.0, None)] + [(t[0], t[1], None, t) for t in towers] + \
            [(float(b[0]), float(b[1]), zb + 700.0, None)]
     s = np.linspace(0.1, 0.9, 9)
-    for _ in range(6):                      # cable (straight between supports) >= 6 m above the ground
+    for _ in range(6):                      # cable (straight between supports) clear of the ground
         changed = False
         for (xa, ya, ca, ta), (xb, yb, cb, tb) in zip(ends[:-1], ends[1:]):
             ha = ca if ta is None else ta[2] + ta[3]
             hb = cb if tb is None else tb[2] + tb[3]
-            need = 600.0 - float((ha + (hb - ha) * s - terrain.z(xa + (xb - xa) * s, ya + (yb - ya) * s)).min())
+            need = clearance - float((ha + (hb - ha) * s - terrain.z(xa + (xb - xa) * s, ya + (yb - ya) * s)).min())
             for tw in (ta, tb):
                 if need > 1.0 and tw is not None and tw[3] < h_hi:
                     tw[3] = min(float(h_hi), tw[3] + need)
@@ -1050,7 +1068,7 @@ def clear_mask(pl, size_m, res_m=4.0):
         pts = px([p[:2] for p in l['wp']])
         dr.line(pts, fill=1, width=max(2, int(round(2 * LIFTS[l['row']][7] / 100.0 / res_m))))
         for x, y in pts:
-            disc(x, y, 22.0 / res_m)
+            disc(x, y, LIFTS[l['row']][9] / 100.0 / res_m)
     return np.array(img, dtype=bool), res_m
 
 
@@ -1186,6 +1204,14 @@ def add_to_save(is_bytes, pl, terrain):
         _set(G.get(bd, 'DesignLocks').value, 'bNoRefund', True)     # came free: bulldozing it pays nothing back
         cls = LIFTS[l['row']][0]
         _set(e, 'LiftClassPath', {'pkg': cls, 'asset': cls.rsplit('/', 1)[1] + '_C', 'sub': ''})
+        # its economy row, as the game writes it (without it the game looks the row up by class; the platter and rope
+        # tow are children of the T-bar's class); a template made from a newer save has one already (a second tag
+        # would win on load)
+        if G.get(e, 'EconomyRowName') is not None:
+            _set(e, 'EconomyRowName', l['row'])
+        else:
+            e.insert([t.name for t in e].index('LiftClassPath') + 1,
+                     G.Tag('EconomyRowName', ['NameProperty'], 0, b'', l['row'], None))
         wps = []
         for x, y, z in l['wp']:
             w = G.clone(G.get(proto, 'Waypoints').value[0])
@@ -1267,7 +1293,7 @@ def add_to_save(is_bytes, pl, terrain):
     for l in pl['lifts']:
         a, b = (terrain.world(x, y, 0.0) for x, y, _ in l['wp'])
         zones.value.append(_zone(cap, a, b, LIFTS[l['row']][7]))
-        zones.value += [_zone(cap, p, p, 2200.0) for p in (a, b)]
+        zones.value += [_zone(cap, p, p, float(LIFTS[l['row']][9])) for p in (a, b)]
     for t in pl['trails']:
         if t['shape'] == 'Corridor':
             for p0, c, p2, w in t['curves']:

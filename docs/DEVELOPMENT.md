@@ -49,7 +49,13 @@ For players, see the [README](../README.md).
    - **Terrain material:** a package of the map's own (`MI_<slug>_Terrain`) holding the game's compiled terrain
      material instance, taken from the stock map in the player's game with the package around it made new
      (`engine/terrain_material.py`: the stock map's name and import tables kept, so the material's data is used as
-     it is), with the Map Creator's settings (`engine/material_params.py`).
+     it is), with the Map Creator's settings (`engine/material_params.py`). Its compiled shader maps are looked up
+     by hash in the game's shader library, so a game update that recompiles the game's shaders (CL9596 -> CL9761,
+     CL9891 -> CL9963) leaves every map built before it with a material that can't load: the ground shows dark grey
+     and without snow, which the landscape material draws. `builder.material_signature` (the stock material's hash
+     and the settings) goes into the game data cache and each map's `map.json` (`material`); a map whose material
+     isn't the game's of now is rebuilt by `api.refresh_maps`, which the page starts when the game files are read
+     and when the game is closed (installed maps) or by Install (the others).
    - **Everything else:** the height texture, the map preview (with the map's terrain generation), the preview camera
      (`builder.preview_pose`: where the game's own maps put theirs), and the map list entry. Every renamed string
      keeps its length. A map starts empty, like the game's own maps (none of them has a starting save but the
@@ -63,9 +69,16 @@ For players, see the [README](../README.md).
      `InitialSave` makes New Game start from that save. Glades are left out: the ones OSM marks, and runs under tree
      canopy with no cleared corridor in the satellite canopy heights (`canopy.py`). A run drawn twice in OSM is built
      once. Within 300 m of the runs, glades and lifts the forest follows the real tree cover from the same canopy
-     heights (`resort.tree_cover`), so open bowls and meadows stay open.
+     heights (`resort.tree_cover`), so open bowls and meadows stay open. Each lift record names its class and
+     economy row (`EconomyRowName`, `resort.LIFTS`; drag lifts, rope tows and carpets are the game's surface lifts)
+     and opens 9:00-16:00 like a new lift (`resort.OPEN_HOURS`). Trail records carry no hours: the save says it is
+     version 51.38, and the game's own upgrade step to 51.103 gives every trail 7:00-16:00 (21:00 with night skiing),
+     as in its tutorial save, overwriting any hours written. Neither has season fields, so both run all year.
 4. **Pack and install**: retoc `to-zen` packs a `ZZZ_MC_<name>_P` pak. `install.py` adds the map to the game's
-   map list (`ZZZ_Registry_P`) and copies it into `Content/Paks/~mods`.
+   map list (`ZZZ_Registry_P`) and copies it into `Content/Paks/~mods`. The game (since CL9750) offers to turn off a
+   `~mods` file that stopped it and renames it `<name>.disabled`: install, removal and the map list rebuild delete
+   such leftovers of their own files. The game's Mods screen (Steam Workshop, since CL9944) lists our files under
+   "Installed by another mod manager"; a Workshop mod can't replace `/Game` assets and has no category for maps.
 
 The window is a local web UI (`web/`: Leaflet map, three.js 3D preview) shown by pywebview: WebView2 on
 Windows, WebKit on macOS. `server.py` serves it on 127.0.0.1, with a token-protected tile proxy on its own port.
@@ -164,6 +177,11 @@ learner on them:
 tools\retoc.exe to-legacy --no-shaders -f DA_BakedObstacles_Map_ -f Materials/Terrain/Generated/ <game>\SkiResortSimulator\Content\Paks <out>
 python packaging/make_tree_patterns.py <out>\SkiResortSimulator\Content --check
 ```
+
+It finds each map's latitude and biome in `biomes.STOCK` (a map missing there is skipped), so bring that list up to
+date first. Take only the new biomes from the result unless a biome's own maps changed: a map is rebuilt by itself
+after a game update (`api.refresh_maps`) and must keep its trees. CL9963's run (2026-12-19) added nine biomes and left
+the others as they were; HawaiiAlpine has none, as its only map has no forest.
 
 `data/tree_meshes.json` holds, for every kind of tree (species, size, state, trunk mesh), how many meshes the game
 draws for it (its trunk, and its canopy if it has one) and their triangles, measured from the game's tree meshes. To

@@ -2,6 +2,30 @@
 
 Maps made with an older version show **Rebuild recommended** in My Maps: one click on Rebuild gives them the fixes.
 
+## v1.13.0
+- **Snow is back on your maps after the game's latest update (CL9963).** The update recompiled the game's shaders,
+  and the ground of every map built before it showed dark grey, with white specks only on the trees: the snow is
+  drawn by the ground's material, which those maps could no longer load. After such a game update the Map Creator now
+  rebuilds your installed maps by itself, when it starts or as soon as it sees the update (each takes about as long
+  as when you made it), and installs them once the game is closed while it is open, or the next time you open it.
+  Each keeps its terrain and trees; a map with real surface lifts also gets them (below), and its forest is planted
+  again round their narrower clearings. Maps that aren't installed are rebuilt when you install them.
+- **Real surface lifts.** T-bars, platters, J-bars, rope tows and magic carpets now become the game's own T-Bar,
+  Platter, Rope Tow and Magic Carpet instead of stand-in chairlifts, and the short ones come in too (carpets from
+  15 m, rope tows from 40 m, platters from 50 m). Chairlifts, gondolas and trams are as before. Maps made with real
+  trails and lifts show **Rebuild recommended**.
+- **All 26 of the game's biomes.** Interior BC, the Pyrenees, the Southwest, Central Idaho, the Northern Rockies and
+  the French, Austrian, Italian and Japanese Alps join the list, with their snowfall, treeline and forests (the mix
+  and placement of trees learned from the game's own maps in each), and a map near one of the game's own resorts
+  there picks it by itself. The trees of maps in the other biomes stay as they were.
+- The real resort's lifts open 9:00-16:00, as the game opens a new lift (they were open until 21:00, and the game
+  charges a lift's upkeep for its open hours). The upkeep the trails-and-lifts list shows is now what the game
+  charges a day (it showed up to 3.4 times that), and its hint names the game's Infinite money cheat, which replaced
+  Sandbox.
+- Works alongside the game's new Steam Workshop mods. The game's Mods screen lists the Map Creator's maps under
+  "Installed by another mod manager". When the game turns off a map that stopped it, installing or removing the map
+  in My Maps tidies up what it left.
+
 ## v1.12.0
 - **Works with the game's December update (CL9596), on the main branch and on experts_only.** The Map Creator stopped
   at the start with "This game version is missing files the creator needs (M_Snow.uasset)". Its maps are now made for

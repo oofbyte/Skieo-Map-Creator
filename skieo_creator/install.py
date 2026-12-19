@@ -16,6 +16,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import zipfile
 from pathlib import Path
 
@@ -36,6 +37,9 @@ REGISTRY_PAK = 'ZZZ_Registry_P'
 REGISTRY_VERSION = 3   # what custom_entry() makes of the entries; 2 (1.7.5): never a tutorial map; 3 (1.12): maps of
                        # an older format left out (the game crashes on them)
 STATE_NAME = 'skimap_installer.json'
+# when a file in ~mods stops the game, the game (since CL9750) offers to turn it off at the next start and renames it
+# <name>.disabled ("The mod file ... stopped the game"): leftovers of a map's files go when it is installed or removed
+DISABLED = '.disabled'
 ENGINE = 'UE5_7'
 NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 
@@ -242,6 +246,19 @@ def tree_mod_on(folder):
 
 # ---------------------------------------------------------------- state
 
+def _one_at_a_time(fn):
+    """a job's install and the status check's map list rebuild (api) run in their own threads: one change to
+    ~mods and its state at a time, each reading the state the one before it left"""
+    def wrapper(*a, **kw):
+        with _CHANGING:
+            return fn(*a, **kw)
+    wrapper.__name__ = fn.__name__
+    return wrapper
+
+
+_CHANGING = threading.RLock()
+
+
 class Game:
     def __init__(self, folder, build=None):
         self.folder = Path(folder)
@@ -289,6 +306,7 @@ class Game:
         if not is_valid_game(self.folder):
             raise InstallError('The game files were not found in %s.' % self.folder)
 
+    @_one_at_a_time
     def install(self, package, progress=lambda msg: None):
         self.check_ready()
         restore_tree_limit(self.folder)
@@ -321,6 +339,8 @@ class Game:
                 os.replace(stage / f, self.mods / f)
         finally:
             paths.remove_tree(stage)
+        for f in set(m['files']) | set(old['files'] if old else ()):
+            (self.mods / (f + DISABLED)).unlink(missing_ok=True)
         if old:
             for f in set(old['files']) - set(m['files']):
                 (self.mods / f).unlink(missing_ok=True)
@@ -344,6 +364,7 @@ class Game:
             if bad:
                 raise InstallError('"%s" is not only a map: it replaces %s. It was not installed.' % (m['name'], bad[0]))
 
+    @_one_at_a_time
     def uninstall(self, map_id, progress=lambda msg: None):
         self.check_ready()
         st = self.state()
@@ -353,12 +374,14 @@ class Game:
         progress('Removing %s...' % m['name'])
         for f in m['files']:
             (self.mods / f).unlink(missing_ok=True)
+            (self.mods / (f + DISABLED)).unlink(missing_ok=True)
         self.save_state(st)
         progress('Updating the map list...')
         self.rebuild_registry(st)
 
     # ------------------------------------------------------------ map list
 
+    @_one_at_a_time
     def rebuild_registry(self, st=None):
         st = st or self.state()
         # maps installed in an older format stay installed but out of the list (the game crashes on them) until rebuilt
@@ -369,6 +392,8 @@ class Game:
                 f.unlink(missing_ok=True)
         else:
             self._write_registry(maps, reg)
+        for f in reg:
+            f.with_name(f.name + DISABLED).unlink(missing_ok=True)
         st['registry'] = REGISTRY_VERSION
         st['registry_game'] = gamedata.game_fingerprint(self.folder)     # the game version whose own list it holds
         self.save_state(st)
@@ -404,8 +429,12 @@ class Game:
         """the installed map list was built by an older version (custom_entry changed since) or holds another game
         version's own maps (an update adds resorts, which the old list would hide): rebuild it once"""
         st = self.state()
+        listed = any(m.get('format') in FORMATS for m in st['maps'].values())
         return bool(st['maps']) and (st.get('registry', 1) < REGISTRY_VERSION
-                                     or st.get('registry_game') != gamedata.game_fingerprint(self.folder))
+                                     or st.get('registry_game') != gamedata.game_fingerprint(self.folder)
+                                     # turned off by the game (DISABLED) or deleted by hand: the maps are out of its list
+                                     or listed and not all((self.mods / (REGISTRY_PAK + e)).is_file()
+                                                           for e in ('.pak', '.ucas', '.utoc')))
 
 
 def run_retoc(args):

@@ -37,7 +37,7 @@ FILTERS = ['Maps/Generated/%s.' % STOCK_MAP, 'DA_TreeSpecies_', 'DA_BiomeSetting
     a.rsplit('.', 1)[0] + '.' for a in GAME_ASSETS if not a.startswith('Data/DA_BiomeSettings_')]
 REQUIRED = [C + 'Maps/Generated/%s.%s' % (STOCK_MAP, e) for e in ('umap', 'uexp')] + [C + a for a in GAME_ASSETS] + [
     'scriptobjects.bin']
-FORMAT = 4                                   # bump when the cached layout or the checks change
+FORMAT = 5                                   # bump when the cached layout or the checks change (5: 'material')
 NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 _template = None
 
@@ -179,7 +179,9 @@ class GameData:
                 _, names, _, _ = lh.parse(p.read_bytes())
                 biome_species[p.stem.replace('DA_BiomeSettings_', '')] = sorted(
                     n.replace('DA_TreeSpecies_', '') for n in names if n.startswith('DA_TreeSpecies_'))
-            builder.check_templates(self.__class__._files(root))
+            files = self.__class__._files(root)
+            builder.check_templates(files)
+            material = builder.material_signature(files)
         except (AssertionError, ValueError, KeyError, IndexError, struct.error) as e:
             log.exception('game file check failed')
             raise GameDataError('This version of Ski-E-O changed its map format, so the creator can\'t build maps for '
@@ -187,7 +189,7 @@ class GameData:
         if not species or not biome_species:
             raise GameDataError('Tree data was not found in this game version.')
         return dict(format=FORMAT, fingerprint=self.fp, species={k: [list(v) for v in vs] for k, vs in species.items()},
-                    biomes=biome_species)
+                    biomes=biome_species, material=material)
 
     @staticmethod
     def _files(root):
@@ -216,3 +218,7 @@ class GameData:
 
     def biome_species(self, biome):
         return self.info['biomes'].get(biome, [])
+
+    def material(self):
+        """builder.material_signature of this game version (None until the game files are read)"""
+        return self.info and self.info.get('material')

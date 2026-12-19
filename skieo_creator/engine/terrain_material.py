@@ -11,6 +11,7 @@ The instance's data is used as it is (its compiled shader maps carry their own n
 is new. It keeps the stock map's name and import tables, so every index in the data stays valid; imports the instance
 does not use become references to /Script/Engine (no other game package is loaded with it); one export.
 """
+import hashlib
 import struct
 
 from . import legacy_header as lh
@@ -99,6 +100,17 @@ def find(umap):
     if len(hits) != 1:
         raise ValueError('the terrain material: %d compiled landscape material instances in the game\'s map' % len(hits))
     return hits[0]
+
+
+def signature(umap, uexp):
+    """sha1 of the stock map's compiled terrain material instance. Its shader maps name the game's compiled shaders by
+    hash, and a game update that recompiles them (CL9761, CL9944) changes those hashes: a map still carrying the old
+    instance finds no shaders for it and draws its ground without the material, dark grey and without snow"""
+    f, _, _, _ = lh.parse(umap)
+    th = f['total_header_size'][1]
+    _i, ep = find(umap)
+    size, off = struct.unpack_from('<qq', umap, ep + 28)
+    return hashlib.sha1(uexp[off - th:off - th + size]).hexdigest()
 
 
 def extract(umap, uexp, package_name):

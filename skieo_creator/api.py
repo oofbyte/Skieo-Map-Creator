@@ -110,6 +110,8 @@ class Api:
         self._preview = None
         self._search_rate = net.RateLimit(1.1)
         self._registry_checked = False
+        self._was_running = False
+        self._refresh_failed = set()           # maps the refresh could not rebuild this run: left to their Rebuild
         self._old_mods_tried = set()           # game folders whose old Mod Library mods it tried to remove this run
         self._old_mods_lock = threading.Lock()
         self._update = None                    # the newer release check_update found
@@ -219,8 +221,12 @@ class Api:
         self._game.build = build
         if self._gd is None or self._gd.fp != gamedata.game_fingerprint(folder):
             self._gd = gamedata.GameData(folder)
+            self._registry_checked = False              # the game was updated (also while the app is open)
         install.restore_tree_limit(folder)
         running = install.game_running()
+        if self._was_running and not running:
+            self._registry_checked = False              # the game may have turned the map list off (<name>.disabled)
+        self._was_running = running
         if not running:
             paths.sweep(system.work_root(folder), self._game.mods)   # work folders a crash left behind
             if system.WINDOWS:                          # the old Mod Library was never on macOS
@@ -233,8 +239,9 @@ class Api:
                         log.info('map list rebuilt for this version of the Map Creator and the game')
                 except Exception as ex:                 # never let this break the status check
                     log.warning('map list rebuild failed: %s', ex)
-        return dict(found=True, folder=str(folder), build=build, running=running, ready=self._gd.ready(),
-                    tree_mod=install.tree_mod_on(folder))
+        ready = self._gd.ready()
+        return dict(found=True, folder=str(folder), build=build, running=running, ready=ready,
+                    tree_mod=install.tree_mod_on(folder), refresh=len(self._refresh_list()) if ready else 0)
 
     def _remove_old_mods(self, folder):
         """once per game folder, with the game closed: what the Mod Library of 1.2 to 1.8 put into the game (mods come
@@ -616,7 +623,7 @@ class Api:
         used += [r.get('order', 0) for r in self._records()]
         return max([ORDER_BASE] + used) + 10
 
-    def _build_and_package(self, job, spec, d, a, b, order):
+    def _build_and_package(self, job, spec, d, a, b, order, created=None):
         slug = spec['slug']
         out = paths.MAPS / slug
         out.mkdir(parents=True, exist_ok=True)
@@ -634,11 +641,94 @@ class Api:
         install.make_package(pkg, man, out)
         rec = dict(slug=slug, name=spec['name'], order=order, spec=spec, stats=res['stats'], package=pkg.name,
                    files=res['files'], game_fp=self._gd.fp, game_build=self._game.build, creator=VERSION, recipe=builder.recipe(spec, res['stats']),
-                   format=builder.ENTRY_FORMAT, created=datetime.datetime.now().isoformat(timespec='seconds'))
+                   format=builder.ENTRY_FORMAT, material=res['material'], version=man['version'],
+                   created=created or datetime.datetime.now().isoformat(timespec='seconds'))
         paths.atomic_write(out / 'map.json', json.dumps(rec, indent=1).encode('utf-8'))
         return rec
 
-    def _install_when_closed(self, job, rec, a):
+    def _rebuild(self, job, rec, a, b):
+        """the map built again from what it was made of (its heights, the real resort, the same seed: same terrain and
+        trees, so resorts started on it keep working) with this Map Creator and the game files of now -> its record"""
+        slug = rec['slug']
+        s = dict(rec['spec'], version=int(rec.get('version', 1)) + 1)
+        s['biome'] = biomes.RENAMED.get(s['biome'], s['biome'])
+        d = None
+        try:                                            # the heights it was built with (if it was built since
+                                                        # they are kept: older maps load their sources again)
+            d = np.load(paths.MAPS / slug / MAP_DEM)
+            d = d if d.shape == (dem.G, dem.G) else None
+        except (OSError, ValueError):
+            pass
+        c = a + (b - a) * 0.15
+        if d is None:
+            d, _ = dem.load(s['lat'], s['lon'], s['size_m'], job.cancel,
+                            lambda f, t: job.progress(a + (c - a) * f, t), prefer=s['source'])
+        return self._build_and_package(job, s, d, c, b, order=rec.get('order', self._next_order()),
+                                       created=rec.get('created'))         # My Maps keeps its order
+
+    def _material_stale(self, rec):
+        """True when the map carries the terrain material of a game version since replaced by an update that recompiled
+        the game's shaders (builder.material_signature): the game draws its ground dark grey, without snow, until it is
+        rebuilt. Unknown (False) until the game files are read; maps of an older format need a rebuild anyway"""
+        cur = self._gd.material() if self._gd else None
+        if not cur or rec.get('format', 1) not in install.FORMATS:
+            return False
+        have = rec.get('material') or (cur if rec.get('game_fp') == self._gd.fp else None)   # 1.12.0 kept none
+        return have != cur
+
+    def _refresh_list(self):
+        """installed maps the refresh job brings up to date: those with an old terrain material (rebuilt), and rebuilds
+        never installed (the game was running and the app was closed before it was); not a map the game turned off
+        (.disabled) or whose files were removed, nor one whose rebuild failed this run (it says Rebuild needed)"""
+        if not self._game or not (self._gd and self._gd.material()):
+            return []
+        inst = self._game.installed()
+        out = []
+        for r in self._records():
+            m = inst.get(PREFIX + r['slug'])
+            if self._there(m) and r['slug'] not in self._refresh_failed \
+                    and r.get('format', 1) in install.FORMATS and m.get('format') in install.FORMATS \
+                    and (self._material_stale(r) or int(m.get('version', 1)) != int(r.get('version', 1))):
+                out.append(r)
+        return out
+
+    @_safe
+    def refresh_maps(self):
+        """after a game update that recompiled the game's shaders the page starts this (at start, once the game files
+        are read, and when the game is closed): every installed map with the old terrain material is rebuilt, and
+        installed unless the game is running -- then the page starts this again when it is closed (no waiting here:
+        that would keep every other task waiting too)"""
+        self._require_game()
+        if self._busy():
+            return dict(skipped=True)                   # a task the player started meanwhile: later
+
+        def work(job):
+            self._prepare(job, 0.0, 0.05)
+            todo = self._refresh_list()
+            done, rebuilt, failed = [], [], []
+            for i, rec in enumerate(todo):
+                a, b = 0.05 + 0.85 * i / len(todo), 0.05 + 0.85 * (i + 1) / len(todo)
+                if self._material_stale(rec):
+                    job.progress(a, 'Rebuilding %s for the new version of Ski-E-O (%d of %d)...' % (rec['name'], i + 1, len(todo)))
+                    try:
+                        rec = self._rebuild(job, rec, a, b)
+                    except net.Cancelled:
+                        raise
+                    except Exception as ex:             # the others still: this one keeps "Rebuild needed" (the
+                        log.warning('rebuilding %s failed: %s', rec['slug'], ex, exc_info=True)   # button says why)
+                        failed.append(rec['name'])
+                        self._refresh_failed.add(rec['slug'])
+                        continue
+                    rebuilt.append(rec['name'])
+                done.append(rec)
+            if done and install.game_running():
+                return dict(rebuilt=rebuilt, installed=[], waiting=len(done), failed=failed)
+            for i, rec in enumerate(done):
+                self._install_when_closed(job, rec, 0.9 + 0.1 * i / len(done), 0.9 + 0.1 * (i + 1) / len(done))
+            return dict(rebuilt=rebuilt, installed=[r['name'] for r in done], waiting=0, failed=failed)
+        return self._run('refresh', work)
+
+    def _install_when_closed(self, job, rec, a, end=1.0):
         pkg = paths.MAPS / rec['slug'] / rec['package']
         if install.game_running():
             job.state = 'waiting'
@@ -647,9 +737,9 @@ class Api:
                 job.cancel.sleep(2.0)
             job.state = 'running'
             job.cancel.sleep(3.0)                                  # let the game release its files
-        job.progress(a + 0.02, 'Installing into Ski-E-O...')
-        self._game.install(str(pkg), lambda t: job.progress(a + 0.05, t))
-        job.progress(1.0, 'Installed')
+        job.progress(a + (end - a) * 0.2, 'Installing %s into Ski-E-O...' % rec['name'])
+        self._game.install(str(pkg), lambda t: job.progress(a + (end - a) * 0.5, t))
+        job.progress(end, 'Installed')
 
     # ------------------------------------------------------------ my maps
 
@@ -679,22 +769,27 @@ class Api:
         inst = self._game.installed() if self._game else {}
         m = inst.get(PREFIX + rec['slug'])
         thumb = paths.MAPS / rec['slug'] / 'preview.jpg'
-        stale = bool(self._gd and rec.get('game_fp') and rec['game_fp'] != self._gd.fp) \
-            or rec.get('recipe', 1) < builder.recipe(rec['spec'])     # made by an older creator: rebuild for its fixes
+        stale = rec.get('recipe', 1) < builder.recipe(rec['spec'])     # made by an older creator: rebuild for its fixes
         outdated = rec.get('format', 1) not in install.FORMATS          # the game crashes on it: out of its list
-        # a rebuild not installed yet (the game was running) leaves the old build, out of the list: offer Install again
-        installed = bool(m) and all((self._game.mods / f).is_file() for f in m['files']) \
-            and (outdated or m.get('format') in install.FORMATS)
+        broken = self._material_stale(rec)              # a game update recompiled the terrain shaders: no snow
+        # a rebuild not installed yet (the game was running) leaves the old build: offer Install again
+        there = self._there(m)
+        installed = there and (outdated or m.get('format') in install.FORMATS and int(m.get('version', 1)) == int(rec.get('version', 1)))
+        pending = there and not installed and not outdated and m.get('format') in install.FORMATS
         s = rec['spec']
         biome = biomes.RENAMED.get(s['biome'], s['biome'])
         # the game shows no trees on a map over its limit unless Oof's Tree Limit is on (Experimental mode)
         needs_tree_mod = int(rec.get('stats', {}).get('trees', 0)) > install.GAME_TREE_LIMIT \
             and not (self._game and install.tree_mod_on(self._game.folder))
         return dict(slug=rec['slug'], name=rec['name'], created=rec.get('created'), installed=installed, stale=stale,
-                    outdated=outdated, needs_tree_mod=needs_tree_mod,
+                    outdated=outdated, broken=broken, pending=pending, needs_tree_mod=needs_tree_mod,
                     lat=s['lat'], lon=s['lon'], size_km=s['size_m'] / 1000.0, biome=biome,
                     biome_label=biomes.BIOMES.get(biome, {}).get('label', biome), stats=rec.get('stats', {}),
                     thumb=_data_url(Image.open(thumb), 'JPEG', 80) if thumb.is_file() else None)
+
+    def _there(self, m):
+        """the files of the installed map m are in ~mods (not turned off by the game or removed by hand)"""
+        return bool(m) and all((self._game.mods / f).is_file() for f in m['files'])
 
     def _maps(self):
         return [self._map_view(r) for r in self._records()]
@@ -710,8 +805,12 @@ class Api:
         self._require_game()
 
         def work(job):
-            self._install_when_closed(job, rec, 0.0)
-            return self._map_view(rec)
+            r, a = rec, 0.0
+            self._prepare(job, 0.0, 0.05)       # (the game may have been updated since they were read)
+            if self._material_stale(r):         # its terrain material is an older game version's: no snow until rebuilt
+                r, a = self._rebuild(job, r, 0.05, 0.9), 0.9
+            self._install_when_closed(job, r, a)
+            return self._map_view(r)
         return self._run('install', work)
 
     @_safe
@@ -749,21 +848,7 @@ class Api:
 
         def work(job):
             self._prepare(job, 0.0, 0.05)
-            s = dict(rec['spec'], version=int(rec.get('version', 1)) + 1)
-            s['biome'] = biomes.RENAMED.get(s['biome'], s['biome'])
-            d = None
-            try:                                            # the heights it was built with (if it was built since
-                                                            # they are kept: older maps load their sources again)
-                d = np.load(paths.MAPS / slug / MAP_DEM)
-                d = d if d.shape == (dem.G, dem.G) else None
-            except (OSError, ValueError):
-                pass
-            if d is None:
-                d, _ = dem.load(s['lat'], s['lon'], s['size_m'], job.cancel,
-                                lambda f, t: job.progress(0.05 + 0.15 * f, t), prefer=s['source'])
-            new = self._build_and_package(job, s, d, 0.2, 0.9, order=rec.get('order', self._next_order()))
-            new['version'] = s['version']
-            paths.atomic_write(paths.MAPS / slug / 'map.json', json.dumps(new, indent=1).encode('utf-8'))
+            new = self._rebuild(job, rec, 0.05, 0.9)
             self._install_when_closed(job, new, 0.9)
             return self._map_view(new)
         return self._run('rebuild', work)

@@ -1,6 +1,7 @@
 """Self-check of the OpenStreetMap import rules (skieo_creator/resort.py) on made-up data: no downloads, no game.
 usage: python tests/test_resort.py"""
 import math
+import struct
 import sys
 from pathlib import Path
 
@@ -22,15 +23,24 @@ assert R({'aerialway': 'chair_lift', 'aerialway:occupancy': '8'}, False)[0] == '
 assert R({'aerialway': 'gondola', 'aerialway:occupancy': '8'}, False)[0] == 'Gondola'
 assert R({'aerialway': 'gondola', 'aerialway:occupancy': '30'}, False)[0] == 'AerialTram'
 assert R({'aerialway': 'cable_car'}, False)[0] == 'AerialTram'
-assert R({'aerialway': 't-bar'}, False)[0] == 'TwoPersonFixed'
-assert R({'aerialway': 'magic_carpet'}, False)[0] == 'OnePersonFixed'
+# surface lifts: the game's own since CL9596 (were chairs)
+assert R({'aerialway': 't-bar'}, False)[0] == 'SurfaceTBar'
+assert R({'aerialway': 'platter'}, False)[0] == R({'aerialway': 'j-bar'}, False)[0] == 'SurfacePlatter'
+assert R({'aerialway': 'rope_tow'}, False)[0] == 'SurfaceRopeTow'
+assert R({'aerialway': 'magic_carpet'}, False)[0] == 'MagicCarpet'
+assert R({'aerialway': 'drag_lift'}, False)[0] == R({'aerialway': 'drag_lift', 'aerialway:occupancy': '2'}, False)[0] == 'SurfaceTBar'
+assert R({'aerialway': 'drag_lift', 'aerialway:occupancy': '1'}, False)[0] == 'SurfacePlatter'
+assert R({'aerialway': 'drag_lift', 'name': 'Poma du Col'}, True)[0] == 'SurfacePlatter'
 assert R({'aerialway': 'goods'}, False)[0] is None
 assert R({'aerialway': 'chair_lift', 'disused': 'yes'}, False)[0] is None
+assert R({'aerialway': 't-bar', 'demolished': 'yes'}, False)[0] is None
+assert R({'aerialway': 'drag_lift', 'name': 'Disc 2'}, True)[0] == 'SurfacePlatter'
+assert R({'aerialway': 'drag_lift', 'name': 'Discovery'}, False)[0] == 'SurfaceTBar'
 
-# ---- upkeep: what the game's ledger charged (daily operating cost x (towers + 4) / 8)
-assert resort.upkeep({'row': 'HighSpeedQuad', 'towers': [0] * 53}) == 13573
-assert resort.upkeep({'row': 'Gondola', 'towers': [0] * 13}) == 42713
-assert resort.upkeep({'row': 'OnePersonFixed', 'towers': [0]}) == 38
+# ---- upkeep: what the game charges a day (daily operating cost x (towers + 4) / 8, for the 7 open hours of 24)
+assert resort.upkeep({'row': 'HighSpeedQuad', 'towers': [0] * 53}) == 3959          # 13573 x 7 / 24
+assert resort.upkeep({'row': 'Gondola', 'towers': [0] * 13}) == 12458
+assert resort.upkeep({'row': 'OnePersonFixed', 'towers': [0]}) == 11
 
 # ---- a made-up resort on a made-up mountain: a 4 km square sloping down to the south (y), 0.25 m per m
 size = 4000.0
@@ -71,6 +81,34 @@ assert p0['Y'] < p_end['Y'] and p0['Z'] > p_end['Z'], 'the trail is joined into 
 assert abs(trail['length_cm'] / 100 - 2200) < 30, trail['length_cm']
 assert all(abs(a[2]['X'] - b[0]['X']) < 1e-6 for a, b in zip(trail['curves'], trail['curves'][1:])), 'curves chain'
 assert resort.plan(osm, terrain, skip={100})['lifts'] == []
+
+# ---- surface lifts on the same slope: a T-bar's towers like a chair's (every 50 m at most), none on a rope tow or a
+# carpet; a 30 m carpet is built (the game's shortest is 15 m), a 10 m one left out; in the starting save each lift is
+# its game blueprint with its economy row, at the hours the game gives a new lift
+surf = []
+for i, (x, y0, y1, kind) in enumerate(((2500, 3000, 2700, 't-bar'), (2700, 3000, 2800, 'rope_tow'),
+                                      (2900, 3000, 2970, 'magic_carpet'), (3100, 3000, 2990, 'magic_carpet'))):
+    for j, y in ((900 + 2 * i, y0), (901 + 2 * i, y1)):
+        la, lo = terrain.latlon(x, y)
+        surf.append(dict(type='node', id=j, lat=float(la), lon=float(lo)))
+    surf.append(dict(type='way', id=950 + i, nodes=[900 + 2 * i, 901 + 2 * i], tags={'aerialway': kind}))
+pls = resort.plan({'elements': surf}, terrain)
+sl = {l['row']: l for l in pls['lifts']}
+assert sorted(sl) == ['MagicCarpet', 'SurfaceRopeTow', 'SurfaceTBar'] and pls['skipped']['lift too short'] == 1, pls['skipped']
+assert len(sl['SurfaceTBar']['towers']) == math.ceil(math.hypot(300.0, 75.0) / 50) - 1, sl['SurfaceTBar']['towers']
+assert sl['SurfaceRopeTow']['towers'] == [] == sl['MagicCarpet']['towers']
+assert resort.upkeep(sl['SurfaceRopeTow']) == 5           # 30 x 0.6 (the game's least multiplier: no towers) x 7 / 24
+from skieo_creator import startsave  # noqa: E402
+from skieo_creator.engine import gvas_tree as GT  # noqa: E402
+gv = startsave.build(fr, 1, G // 2, G // 2, int(H[G // 2, G // 2]), builder.Names('test_check_000'), 1000.0)
+out = resort.add_to_save(b'\0\0' + struct.pack('<i', len(gv)) + gv, pls, terrain)
+saved = GT.get(GT.parse(out[6:6 + struct.unpack_from('<i', out, 2)[0]])[1], 'Lifts').value
+assert len(saved) == 3
+for e, l in zip(saved, pls['lifts']):
+    assert GT.get(e, 'EconomyRowName').value == l['row'], GT.get(e, 'EconomyRowName').value
+    assert GT.get(e, 'LiftClassPath').value['asset'] == resort.LIFTS[l['row']][0].rsplit('/', 1)[1] + '_C'
+    assert len(GT.get(e, 'Towers').value) == len(l['towers'])
+    assert (GT.get(e, 'OpenHour').value, GT.get(e, 'CloseHour').value) == (9.0, 16.0)
 
 # ---- a road with a hairpin (radius 10 m) between two 220 m legs (in the middle of a 100 m curve, as 1.7.2 laid them):
 # its curves follow the bend instead of overshooting it and folding back (the game drew loops and stray dashes), and

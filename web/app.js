@@ -251,7 +251,10 @@ function updateButtons() {
 }
 
 function renderGame(g) {
+  const was = S.game && S.game.running;
   S.game = g;
+  if (g && g.ready) S.prepared = g.build;
+  if (S.maps && g && was !== undefined && was !== g.running) renderMaps();   // badges that depend on it
   const banner = $('banner');
   banner.className = 'banner hidden';
   if (!g || !g.found) {
@@ -284,20 +287,48 @@ async function locateGame() {
   if (r.game.found && !r.game.ready) prepareGame();
 }
 async function refreshGame() {
-  if (busy()) return;
-  const r = await call('game_status');
-  if (r.ok) renderGame(r);
+  if (busy() || S.asking) return;                 // (the 5 s poll doesn't wait for a slow answer)
+  S.asking = true;
+  let r;
+  try { r = await call('game_status'); } finally { S.asking = false; }
+  if (!r.ok) return;
+  renderGame(r);
+  if (busy()) return;                             // a task started meanwhile
+  // the game was updated while the creator is open: its files are read again, once per build (not again and again
+  // when that fails, nor while Steam is still writing the update)
+  if (r.found && !r.ready && S.prepared !== r.build) return prepareGame();
+  if (r.ready && r.refresh && !r.running) refreshMaps();
 }
 async function prepareGame() {
-  const r = await call('prepare_game');
-  if (!r.ok) return errorBox(r.error);
-  startJob(r);
+  if (S.starting) return;
+  S.prepared = S.game && S.game.build;
+  S.starting = true;
+  try {
+    const r = await call('prepare_game');
+    if (!r.ok) return errorBox(r.error);
+    startJob(r);
+  } finally { S.starting = false; }
+}
+// after a game update that recompiled its shaders, installed maps are rebuilt (their ground would show no snow) and
+// installed when the game is closed: started at start, once the game files are read, and when the game is closed (a
+// few times a session at most; a map that could not be rebuilt is left to its Rebuild button, "Rebuild needed")
+async function refreshMaps() {
+  if (busy() || S.starting || S.refreshes >= 3) return;
+  S.starting = true;                              // one start at a time: a finished job and the poll can both ask
+  try {
+    const r = await call('refresh_maps');
+    if (r.ok && r.skipped) return;                // a task the player started meanwhile: the next status check
+    S.refreshes = (S.refreshes || 0) + 1;
+    if (!r.ok) { S.refreshes = 3; return errorBox(r.error); }
+    startJob(r);
+  } finally { S.starting = false; }
 }
 
 /* ------------------------------------------------------------ jobs */
 
 const JOB_TITLES = { prepare: 'Preparing', preview: 'Loading terrain', osm: 'Loading the trails and lifts', create: 'Creating map', install: 'Installing',
-  uninstall: 'Removing', delete: 'Deleting', rebuild: 'Rebuilding', repair: 'Repairing the map list', update: 'Updating' };
+  uninstall: 'Removing', delete: 'Deleting', rebuild: 'Rebuilding', repair: 'Repairing the map list', update: 'Updating',
+  refresh: 'Updating your maps for the new version of Ski-E-O' };
 
 function startJob(j) {
   S.job = j;
@@ -316,7 +347,8 @@ function renderJob() {
   const anchor = j && j.kind === 'preview' ? $('loadBtn') : j && j.kind === 'osm' ? $('osmRow')
     : j && j.kind === 'update' ? document.querySelector('.foot-links') : $('createBtn');
   if (box.previousElementSibling !== anchor) anchor.after(box);
-  const inPanel = j && ['preview', 'osm', 'create', 'install', 'rebuild', 'uninstall', 'delete', 'repair', 'prepare', 'update'].includes(j.kind);
+  const inPanel = j && ['preview', 'osm', 'create', 'install', 'rebuild', 'uninstall', 'delete', 'repair', 'prepare', 'update',
+    'refresh'].includes(j.kind);
   box.classList.toggle('hidden', !(active && inPanel));
   box.classList.toggle('waiting', !!(j && j.state === 'waiting'));
   if (active) {
@@ -342,10 +374,28 @@ window.app = {
 
 function jobFinished(j) {
   if (j.kind === 'osm' && j.state !== 'done') { $('osm').checked = false; clearOsm(); }
+  if (j.kind === 'refresh' && j.state !== 'done') { S.refreshes = 3; loadMaps(); }   // not again this session
   if (j.state === 'cancelled') { toast('Cancelled'); return refreshGame(); }
   if (j.state === 'error') { refreshGame(); return errorBox(j.error); }
   const r = j.result || {};
-  if (j.kind === 'prepare') { renderGame(r); toast('Game files ready'); }
+  if (j.kind === 'prepare') {
+    renderGame(r); toast('Game files ready'); loadMaps();
+    if (r.refresh) return refreshMaps();
+  }
+  if (j.kind === 'refresh') {
+    const n = (r.rebuilt || []).length, failed = r.failed || [];
+    // (the creator installs waiting maps once the game is closed while it is open, or at its next start)
+    const wait = r.waiting === 1 ? 'installs once the game is closed and the Map Creator is open'
+      : 'install once the game is closed and the Map Creator is open';
+    if (failed.length) toast(`${failed.join(', ')} could not be rebuilt for the new version of Ski-E-O: click Rebuild `
+      + `on ${failed.length === 1 ? 'it' : 'them'} in My Maps.`
+      + (r.waiting ? ` ${r.waiting} other ${r.waiting === 1 ? 'map' : 'maps'} ${wait}.` : ''), true, 10000);
+    else if (r.waiting) toast(r.waiting === 1 && n === 1 ? `${r.rebuilt[0]} was rebuilt for the new version of Ski-E-O. `
+      + `It ${wait}.` : `${r.waiting} ${r.waiting === 1 ? 'map' : 'maps'} ${wait}.`, false, 8000);
+    else if ((r.installed || []).length) toast(r.installed.length === 1 ? r.installed[0] + ' is ready for the new version of Ski-E-O'
+      : r.installed.length + ' maps are ready for the new version of Ski-E-O');
+    loadMaps();
+  }
   if (j.kind === 'preview') showPreview(r);
   if (j.kind === 'osm') showOsm(r);
   if (j.kind === 'create') { showDone(r); loadMaps(); }
@@ -440,7 +490,7 @@ function showOsm(r) {
     .map(([k, v]) => `<div class="stat"><b>${v}</b><span>${k}</span></div>`).join('') + '</div>' +
     (s.lift_list.length ? '<details><summary>The lifts in the game (untick to leave one out)</summary><div class="osm-list">' +
       s.lift_list.map((l) => `<label><input type="checkbox" data-id="${l.id}" checked><b>${esc(l.name)}</b>` +
-        `<span>${esc(l.real)} → ${esc(l.game)} · $${l.upkeep.toLocaleString('en-US')}/night</span></label>`).join('') +
+        `<span>${esc(l.real)} → ${esc(l.game)} · $${l.upkeep.toLocaleString('en-US')}/day</span></label>`).join('') +
       '</div></details><div class="meta" id="osmCost"></div>' : '') +
     (skipped.length ? `<div class="meta">Left out: ${skipped.map(([k, v]) => `${esc(k)} (${v})`).join(', ')}.</div>` : '') +
     (s.notes || []).map((n) => `<div class="meta">${esc(n)}</div>`).join('');
@@ -450,15 +500,16 @@ function showOsm(r) {
   osmCost();
   $('osmInfo').classList.remove('hidden');
 }
-// lifts cost upkeep every night, open or not; a real resort's lifts cost far more than a new game earns at first
+// lifts cost upkeep every day they are open (9:00-16:00, as the game opens new lifts); a real resort's lifts cost far
+// more than a new game earns at first
 function osmCost() {
   const box = $('osmCost'), s = S.osm && S.osm.summary;
   if (!box || !s) return;
   const kept = s.lift_list.filter((l) => !S.osmSkip.has(l.id));
-  const night = kept.reduce((a, l) => a + l.upkeep, 0);
-  box.textContent = `Upkeep of the ${kept.length} lifts: $${night.toLocaleString('en-US')} a night, open or not. A new game ` +
-    'starts with $165,000: to run a big resort from day one, turn on Sandbox (no costs) in Advanced Options when you ' +
-    'start it, or leave lifts out here and build them in the game as you grow.';
+  const day = kept.reduce((a, l) => a + l.upkeep, 0);
+  box.textContent = `Upkeep of the ${kept.length} lifts: $${day.toLocaleString('en-US')} a day they are open. A new game ` +
+    'starts with $165,000: to run a big resort from day one, turn on the Infinite money cheat in Advanced Options when ' +
+    'you start it (cheats turn off achievements), or leave lifts out here and build them in the game as you grow.';
 }
 $('osm').onchange = () => {
   if (!$('osm').checked) return clearOsm();
@@ -737,8 +788,17 @@ function renderMaps() {
   $('mapsList').innerHTML = S.maps.map((m) => {
     const badge = (m.outdated ? '<span class="badge stale" title="Made for the game before its December 2026 update, '
         + 'which crashes on it: it is left out of the game\'s map list until you rebuild it">Rebuild needed</span>'
+      : m.broken && m.installed ? '<span class="badge stale" title="Ski-E-O was updated since this map was built: its '
+        + 'ground shows dark grey without snow until it is rebuilt for the new version: click Rebuild">Rebuild needed</span>'
+      : m.pending ? (S.game && S.game.running && !(S.refreshes >= 3)     // (no automatic install after a cancel)
+        ? '<span class="badge" title="Rebuilt while Ski-E-O was running: the game still has the old build">'
+          + 'Installs when you close Ski-E-O</span>'
+        : '<span class="badge stale" title="The game still has an older build of this map: Install puts this one in">'
+          + 'Not installed yet</span>')
       : m.stale ? '<span class="badge stale">Rebuild recommended</span>'
-      : m.installed ? '<span class="badge">Installed</span>' : '<span class="badge off">Not installed</span>')
+      : m.installed ? '<span class="badge">Installed</span>'
+      : '<span class="badge off"' + (m.broken ? ' title="Ski-E-O was updated since this map was built: Install '
+        + 'rebuilds it for the new version first"' : '') + '>Not installed</span>')
       + (m.needs_tree_mod ? ' <span class="badge stale" title="Over 1.5 million trees: the game shows them only with '
         + 'Oof\'s Tree Limit turned on in Z\'s Mod Manager">Needs Oof\'s Tree Limit</span>' : '');
     const st = m.stats || {};
@@ -749,8 +809,8 @@ function renderMaps() {
         ${badge}
         <div class="mact">
           <button class="link" data-a="show">Show</button>
-          ${m.installed ? '<button class="link" data-a="uninstall">Uninstall</button>'
-            : m.outdated ? '' : '<button class="link" data-a="install">Install</button>'}
+          ${m.installed || m.pending ? '<button class="link" data-a="uninstall">Uninstall</button>' : ''}
+          ${m.installed || m.outdated ? '' : '<button class="link" data-a="install">Install</button>'}
           <button class="link" data-a="rebuild">Rebuild</button>
           <button class="link danger" data-a="delete">Delete</button>
         </div></div></div>`;
@@ -885,6 +945,7 @@ async function start() {
   S.maps = r.maps || [];
   renderMaps();
   if (r.game.found && !r.game.ready) prepareGame();
+  else if (r.game.refresh) refreshMaps();
   setInterval(refreshGame, 5000);
 }
 
