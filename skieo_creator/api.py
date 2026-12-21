@@ -667,14 +667,14 @@ class Api:
                                        created=rec.get('created'))         # My Maps keeps its order
 
     def _material_stale(self, rec):
-        """True when the map carries the terrain material of a game version since replaced by an update that recompiled
-        the game's shaders (builder.material_signature): the game draws its ground dark grey, without snow, until it is
-        rebuilt. Unknown (False) until the game files are read; maps of an older format need a rebuild anyway"""
+        """True when the map's terrain material isn't the one a build now would give it (builder.material_signature): a
+        game update recompiled the game's shaders since, and the game draws the map with the shaders it brings along;
+        or it was built before 1.13.1 and has none, and its ground is or will be dark grey without snow (1.12.0 kept no
+        signature). Unknown (False) until the game files are read; maps of an older format need a rebuild anyway"""
         cur = self._gd.material() if self._gd else None
         if not cur or rec.get('format', 1) not in install.FORMATS:
             return False
-        have = rec.get('material') or (cur if rec.get('game_fp') == self._gd.fp else None)   # 1.12.0 kept none
-        return have != cur
+        return rec.get('material') != cur
 
     def _refresh_list(self):
         """installed maps the refresh job brings up to date: those with an old terrain material (rebuilt), and rebuilds
@@ -694,10 +694,10 @@ class Api:
 
     @_safe
     def refresh_maps(self):
-        """after a game update that recompiled the game's shaders the page starts this (at start, once the game files
-        are read, and when the game is closed): every installed map with the old terrain material is rebuilt, and
-        installed unless the game is running -- then the page starts this again when it is closed (no waiting here:
-        that would keep every other task waiting too)"""
+        """after an update of the game's shaders, or of what this app puts in a map's terrain material, the page starts
+        this (at start, once the game files are read, and when the game is closed): every installed map with an old
+        material is rebuilt, and installed unless the game is running -- then the page starts this again when it is
+        closed (no waiting here: that would keep every other task waiting too)"""
         self._require_game()
         if self._busy():
             return dict(skipped=True)                   # a task the player started meanwhile: later
@@ -709,7 +709,7 @@ class Api:
             for i, rec in enumerate(todo):
                 a, b = 0.05 + 0.85 * i / len(todo), 0.05 + 0.85 * (i + 1) / len(todo)
                 if self._material_stale(rec):
-                    job.progress(a, 'Rebuilding %s for the new version of Ski-E-O (%d of %d)...' % (rec['name'], i + 1, len(todo)))
+                    job.progress(a, 'Rebuilding %s (%d of %d)...' % (rec['name'], i + 1, len(todo)))
                     try:
                         rec = self._rebuild(job, rec, a, b)
                     except net.Cancelled:
@@ -771,7 +771,7 @@ class Api:
         thumb = paths.MAPS / rec['slug'] / 'preview.jpg'
         stale = rec.get('recipe', 1) < builder.recipe(rec['spec'])     # made by an older creator: rebuild for its fixes
         outdated = rec.get('format', 1) not in install.FORMATS          # the game crashes on it: out of its list
-        broken = self._material_stale(rec)              # a game update recompiled the terrain shaders: no snow
+        broken = self._material_stale(rec)              # a game update recompiled the terrain shaders
         # a rebuild not installed yet (the game was running) leaves the old build: offer Install again
         there = self._there(m)
         installed = there and (outdated or m.get('format') in install.FORMATS and int(m.get('version', 1)) == int(rec.get('version', 1)))

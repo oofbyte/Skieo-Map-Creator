@@ -6,10 +6,13 @@ the game's IoStore containers to legacy assets and checks them:
   * the stock map Map_mad_river_glen_real (umap / uexp): its compiled terrain material (the one thing a map has that
     cannot be made from scratch; builder.terrain_material), and its layout, which must still be the one the template
     was made for (engine/stockcheck.py; after a game update that changed it, a Map Creator update is needed)
+  * from the game's shader library, the shaders that material names (engine/terrain_shaders.py), and the parameter
+    sets those read (MPC_*)
   * the game assets the template refers to (terrain and rock materials, weather parameters, game mode, shared
     level): that they are still there
   * DA_TreeSpecies_*, DA_BiomeSettings_*: tree variants per species, species per biome
 """
+import ctypes
 import hashlib
 import json
 import logging
@@ -23,7 +26,7 @@ from pathlib import Path
 
 from . import paths, system, trees
 from .engine import legacy_header as lh
-from .engine import stockcheck
+from .engine import stockcheck, terrain_material, terrain_shaders
 
 log = logging.getLogger(__name__)
 C = 'SkiResortSimulator/Content/'
@@ -33,11 +36,13 @@ STOCK_MAP = 'Map_mad_river_glen_real'
 GAME_ASSETS = ['Materials/Terrain/M_Terrain.uasset', 'Materials/Terrain/M_StriatedRock.uasset',
                'Materials/MPC_Weather.uasset', 'Core/BP_SkiResortGameMode.uasset',
                'Maps/Map_Shared.umap', 'Data/DA_BiomeSettings_Northeast.uasset']
-FILTERS = ['Maps/Generated/%s.' % STOCK_MAP, 'DA_TreeSpecies_', 'DA_BiomeSettings_'] + [
+FILTERS = ['Maps/Generated/%s.' % STOCK_MAP, 'DA_TreeSpecies_', 'DA_BiomeSettings_', 'Materials/MPC_'] + [
     a.rsplit('.', 1)[0] + '.' for a in GAME_ASSETS if not a.startswith('Data/DA_BiomeSettings_')]
 REQUIRED = [C + 'Maps/Generated/%s.%s' % (STOCK_MAP, e) for e in ('umap', 'uexp')] + [C + a for a in GAME_ASSETS] + [
     'scriptobjects.bin']
-FORMAT = 5                                   # bump when the cached layout or the checks change (5: 'material')
+TERRAIN = 'terrain_material.bin'             # the stock map's terrain material with its shaders in it, and the
+TERRAIN_SET = 'terrain_set_%d.bin'           # parameter sets those read
+FORMAT = 6                                   # bump when the cached layout or the checks change (6: TERRAIN)
 NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 _template = None
 
@@ -74,6 +79,17 @@ def run_retoc(args, cwd=None):
     return r
 
 
+def _unpack(data, size):
+    """Oodle data unpacked, with the library retoc keeps next to itself"""
+    f = ctypes.CDLL(str(paths.retoc().with_name('oo2core_9_win64.dll'))).OodleLZ_Decompress
+    n, p, i = ctypes.c_ssize_t, ctypes.c_void_p, ctypes.c_int
+    f.restype, f.argtypes = n, [ctypes.c_char_p, n, p, n, i, i, i, p, n, p, p, p, n, i]
+    out = ctypes.create_string_buffer(size)
+    if f(data, len(data), out, size, 1, 0, 0, None, 0, None, None, None, 0, 3) != size:    # fuzz safe, one thread
+        raise ValueError('damaged Oodle data')
+    return out.raw
+
+
 def game_fingerprint(game_folder):
     """changes whenever the game's base containers change (game update / verify)"""
     p = Path(game_folder) / 'SkiResortSimulator' / 'Content' / 'Paks'
@@ -103,13 +119,18 @@ class GameData:
         self.fp = game_fingerprint(game_folder)
         self.dir = paths.GAMEDATA / self.fp
         self.info = None
+        self._read = False                           # prepare() has read the game in this run of the app
 
     def ready(self):
         try:
             info = json.loads((self.dir / 'info.json').read_text(encoding='utf-8'))
         except (OSError, ValueError):
             return False
-        if info.get('format') != FORMAT or not all((self.dir / r).is_file() for r in REQUIRED):
+        sets = info.get('sets')                      # None: the terrain's shaders could not be copied
+        if info.get('format') != FORMAT or not all((self.dir / r).is_file() for r in REQUIRED + [TERRAIN] + [
+                TERRAIN_SET % k for k in range(sets or 0)]):
+            return False
+        if sets is None and not self._read:          # that is tried again each time the app starts
             return False
         self.info = info
         return True
@@ -117,6 +138,7 @@ class GameData:
     def prepare(self, progress=lambda f, t: None):
         if self.ready():
             return self.info
+        self._read = True
         progress(0.05, 'Reading the game\'s map files (first start or game update)...')
         # work folder next to the game so hard links work (no copy of the multi-GB containers)
         base = system.work_root(self.game_folder)
@@ -136,7 +158,7 @@ class GameData:
             if missing:
                 raise GameDataError('This game version is missing files the creator needs (%s). The game may have '
                                     'changed -- check for a Map Creator update.' % ', '.join(Path(m).name for m in missing))
-            info = self._validate(out)
+            info = self._validate(out, src)
             tmp = self.dir.with_name(self.dir.name + '.tmp')
             shutil.rmtree(tmp, ignore_errors=True)
             shutil.copytree(out, tmp)
@@ -154,9 +176,34 @@ class GameData:
 
     # ------------------------------------------------------------ checks
 
-    def _validate(self, root):
+    @staticmethod
+    def _terrain(root, src):
+        """(the game's compiled terrain material with a copy of its shaders in it, the parameter sets for them): a map
+        keeps its ground and its snow when a game update replaces the shaders. (The material as it is, None) if the
+        copying failed"""
+        def asset(name, ext='.uasset'):
+            p = root / C / (name.removeprefix('/Game/') + ext)
+            return p.read_bytes(), p.with_suffix('.uexp').read_bytes()
+        umap, uexp = asset('Maps/Generated/' + STOCK_MAP, '.umap')
+        data = terrain_material.instance(umap, uexp)
+
+        def read(chunk):
+            f = root.with_name(chunk)                        # in the work folder, which goes as a whole
+            run_retoc(['get', src, chunk, f])
+            return f.read_bytes()
+        try:
+            sets = terrain_material.parameter_sets(asset('Materials/Terrain/M_Terrain')[0], asset)
+            new, sets = terrain_shaders.embed(data, read, _unpack, sets)
+            terrain_material.extract(umap, new, '/Game/Test', sets)          # a package can be made of them
+            return new, sets
+        except Exception as e:                               # noqa: BLE001  (the maps are fine until such an update)
+            log.warning('the terrain\'s shaders could not be copied: %s', e, exc_info=True)
+            return data, None
+
+    def _validate(self, root, src):
         """the game's map layout against the one the template was made for, then a dry run of every writer of the
-        builder, so a changed game fails here with a clear message instead of producing a broken map"""
+        builder, so a changed game fails here with a clear message instead of producing a broken map (src: the game's
+        containers root was read from)"""
         from . import builder
         g = root / C
         umap = (g / 'Maps/Generated' / (STOCK_MAP + '.umap')).read_bytes()
@@ -179,6 +226,10 @@ class GameData:
                 _, names, _, _ = lh.parse(p.read_bytes())
                 biome_species[p.stem.replace('DA_BiomeSettings_', '')] = sorted(
                     n.replace('DA_TreeSpecies_', '') for n in names if n.startswith('DA_TreeSpecies_'))
+            data, sets = self._terrain(root, src)
+            (root / TERRAIN).write_bytes(data)
+            for k, d in enumerate(sets or []):
+                (root / (TERRAIN_SET % k)).write_bytes(d)
             files = self.__class__._files(root)
             builder.check_templates(files)
             material = builder.material_signature(files)
@@ -189,12 +240,12 @@ class GameData:
         if not species or not biome_species:
             raise GameDataError('Tree data was not found in this game version.')
         return dict(format=FORMAT, fingerprint=self.fp, species={k: [list(v) for v in vs] for k, vs in species.items()},
-                    biomes=biome_species, material=material)
+                    biomes=biome_species, material=material, sets=None if sets is None else len(sets))
 
     @staticmethod
     def _files(root):
-        """the template's files (data/map_template.zip) and, from the game, the stock map (its terrain material) and
-        scriptobjects.bin"""
+        """the template's files (data/map_template.zip) and, from the game, the stock map's terrain material (TERRAIN
+        and TERRAIN_SET, and the map's header for its names) and scriptobjects.bin"""
         g = Path(root) / C
         s, m = TEMPLATE_SLUG, 'Map_%s_real' % TEMPLATE_SLUG
         with zipfile.ZipFile(paths.resource('data', 'map_template.zip')) as z:
@@ -207,7 +258,8 @@ class GameData:
                 htx_ua=rd('H_%s_Out.uasset' % s), htx_ue=rd('H_%s_Out.uexp' % s),
                 is_ua=rd('IS_Map_%s_tuto.uasset' % s), is_ue=rd('IS_Map_%s_tuto.uexp' % s))
         return dict(files, stock_umap=(g / 'Maps/Generated' / (STOCK_MAP + '.umap')).read_bytes(),
-                    stock_uexp=(g / 'Maps/Generated' / (STOCK_MAP + '.uexp')).read_bytes(),
+                    terrain=(Path(root) / TERRAIN).read_bytes(),
+                    terrain_sets=[p.read_bytes() for p in sorted(Path(root).glob(TERRAIN_SET.replace('%d', '*')))],
                     scriptobjects=(Path(root) / 'scriptobjects.bin').read_bytes())
 
     def files(self):

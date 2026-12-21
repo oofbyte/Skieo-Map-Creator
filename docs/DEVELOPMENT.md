@@ -51,11 +51,25 @@ For players, see the [README](../README.md).
      (`engine/terrain_material.py`: the stock map's name and import tables kept, so the material's data is used as
      it is), with the Map Creator's settings (`engine/material_params.py`). Its compiled shader maps are looked up
      by hash in the game's shader library, so a game update that recompiles the game's shaders (CL9596 -> CL9761,
-     CL9891 -> CL9963) leaves every map built before it with a material that can't load: the ground shows dark grey
-     and without snow, which the landscape material draws. `builder.material_signature` (the stock material's hash
-     and the settings) goes into the game data cache and each map's `map.json` (`material`); a map whose material
+     CL9891 -> CL9963, CL10036 -> CL10101) left every map built before it with a material that can't load: the ground
+     shows dark grey and without snow, which the landscape material draws. Since 1.13.1 the material also holds
+     copies of its four shader maps with the shader code in them (`engine/terrain_shaders.py`: SM6 and SM5, low and
+     normal quality, read from the game's shader library with the game data), listed before the game's own: of the
+     shader maps for one platform and quality the engine keeps the last one that loads, so the copies draw the ground
+     only when the game no longer has its own. (Windows only: the macOS game's library and Oodle are other files. If
+     the library can't be read, the material stays as the game has it, and the app tries again at its next start:
+     `sets` in the cache's `info.json` is null then.) The shaders also name the two parameter sets
+     they read (`MPC_Weather`, `MPC_TerrainSurface`) by an id, which the editor changes when a set grows, and the game
+     stops when a material names one that isn't loaded ("Failed to find parameter collection buffer"). So the copies
+     name two sets of the map's own, in the material's package and kept loaded by the material
+     (`ParameterCollectionParameterValues`): the game's, with their default values and an id made of their contents. A
+     map drawn with its copies has its snow, but not the ground overlays the game turns on in its own set (contour
+     lines, wind exposure, ...), until it is rebuilt. `builder.material_signature` (the material's
+     hash and the settings) goes into the game data cache and each map's `map.json` (`material`); a map whose material
      isn't the game's of now is rebuilt by `api.refresh_maps`, which the page starts when the game files are read
-     and when the game is closed (installed maps) or by Install (the others).
+     and when the game is closed (installed maps) or by Install (the others). To see a map as it is after such an
+     update without waiting for one, change the last 8 bytes (the hash) of the material's last four shader maps
+     before packaging.
    - **Everything else:** the height texture, the map preview (with the map's terrain generation), the preview camera
      (`builder.preview_pose`: where the game's own maps put theirs), and the map list entry. Every renamed string
      keeps its length. A map starts empty, like the game's own maps (none of them has a starting save but the
@@ -216,7 +230,7 @@ python packaging/make_save_template.py <a .sav with a ticket office> <out>\SkiRe
 | Path | What |
 |---|---|
 | `skieo_creator/` | app: `main.py` (window), `api.py` (calls from the page), `system.py` (Windows / macOS differences), `builder.py`, `trees.py`, `dem.py` and `dem_sources.py` (elevation), `crs.py` (map projections), `cog.py` (GeoTIFFs over range requests), `install.py`, `oldmods.py`, `update.py` ... |
-| `skieo_creator/engine/` | writers for the cooked map data (heightmaps, providers, bounds, collision, frame, headers, materials), the terrain material package (`terrain_material.py`), the check of the game's map layout (`stockcheck.py`) |
+| `skieo_creator/engine/` | writers for the cooked map data (heightmaps, providers, bounds, collision, frame, headers, materials), the terrain material package (`terrain_material.py`) with its shaders (`terrain_shaders.py`), the check of the game's map layout (`stockcheck.py`) |
 | `web/` | the UI (HTML / CSS / JS) and vendored Leaflet + three.js |
 | `data/` | `map_template.zip`, the map template (see above); `save_template.bin` and `resort_templates.bin`, blank save records (from `packaging/make_save_template.py` and `make_resort_templates.py`); the tree meshes, patterns and forest statistics |
 | `tools/` | retoc.exe (MIT, https://github.com/trumank/retoc) and its license, both shipped in the exe; retoc, the macOS build, shipped in the macOS app. Nothing else goes here: `verify_exe.py` fails the release build on any file in `tools/`, `web/` or `data/` the exe doesn't ship (but `tools/retoc`) |
@@ -232,16 +246,26 @@ python packaging/make_save_template.py <a .sav with a ticket office> <out>\SkiRe
 | `tests/test_install.py` | self-check of the map list entries (never a tutorial map, the rebuild after an update, maps of an older format refused and left out) |
 | `tests/test_map_package.py` | self-check that a map package holds only a map, with stand-in containers made from the game's files (skipped without the game) |
 | `tests/test_oldmods.py` | self-check of taking out what the old Mod Library installed, in stand-in game folders |
-| `tests/test_main.py` | self-check of the empty-window guard (a second try, then a message) with a stand-in window |
-| `.github/workflows/release.yml` | builds, checks, hashes and attests the exe and the macOS app and attaches them to each release |
+| `tests/test_terrain_shaders.py` | self-check of the shader copies and parameter sets in a map's terrain material, on a made-up shader library |
+| `tests/test_map_material.py` | self-check of a map's terrain material package made from the player's game: its shader copies, parameter sets and the references to them (skipped without the game) |
+| `tests/test_main.py` | self-check of the empty-window guards (a second try, then a message, with a stand-in window; a browser profile that is still held) |
+| `.github/workflows/release.yml` | builds, checks, hashes and attests the exe and the macOS app, attaches them to each release and scans the exe with Microsoft Defender |
 
 ## Releasing
 
 1. Bump `VERSION` in `skieo_creator/__init__.py` and the versions in `packaging/version_info.txt`, and add a
    `## vX.Y.Z` section to `CHANGELOG.md`.
-2. On GitHub: **Releases → Draft a new release**, create the tag `vX.Y.Z`, and publish. The description can stay
+2. Push, then run the workflow by hand (**Actions → Release → Run workflow**): it builds and scans the exe without
+   releasing anything. Start that exe once: nothing in the workflow does, and installed copies update themselves to
+   what a release builds.
+3. On GitHub: **Releases → Draft a new release**, create the tag `vX.Y.Z`, and publish. The description can stay
    empty.
-3. The workflow builds the exe from that tag, checks it against the source, and attaches it and `SHA256SUMS.txt` to
+4. The workflow builds the exe again from that tag, checks it against the source, and attaches it and `SHA256SUMS.txt` to
    the release, with the notes from `CHANGELOG.md`. It stops if the tag doesn't match the versions in step 1. A
    second job then builds the macOS app on a macOS runner, attaches `SkiEO-Map-Creator-macOS.zip` and adds its line
    to `SHA256SUMS.txt`.
+5. The `scan` job scans the attached exe with Microsoft Defender. If it is red because Defender calls the exe a
+   threat, report the false alarm to Microsoft: https://www.microsoft.com/en-us/wdsi/filesubmission, as a software
+   developer, with the exe from the release and the name in the job's log. An alarm can also come later or from
+   another antivirus program (each maker has such a form): the exe is unsigned, and unsigned one-file Python programs
+   are often taken for malware.

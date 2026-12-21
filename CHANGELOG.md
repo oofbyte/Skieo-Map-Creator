@@ -2,6 +2,19 @@
 
 Maps made with an older version show **Rebuild recommended** in My Maps: one click on Rebuild gives them the fixes.
 
+## v1.13.1
+- **Your maps keep their ground and snow through game updates.** The game's update of December 20 (CL10101) replaced the
+  terrain's shaders again, minutes after 1.13.0 came out, and every map built before it turned dark grey until the Map
+  Creator was opened. A map now brings its own copy of the shaders its ground needs (about 7 MB): when a game update
+  replaces the game's, the map draws with its copy instead of going dark. Only the game's ground overlays (contour lines,
+  wind exposure...) don't show on it then, until you open the Map Creator with the game closed: it still rebuilds your
+  installed maps by itself. They get their copy the same way the first time you open this version (each takes about as
+  long as when you made it). On macOS maps have no copy yet and still need the rebuild after an update.
+- **Antivirus warnings.** Some players' antivirus programs call the Map Creator a trojan. It no longer runs PowerShell in
+  the background to clean up after a crash, which such programs distrust, and the Windows exe of every release is now
+  scanned with Microsoft Defender right after it comes out, to notice a false alarm early. The exe still isn't signed,
+  so one remains possible: the README says what to do then.
+
 ## v1.13.0
 - **Snow is back on your maps after the game's latest update (CL9963).** The update recompiled the game's shaders,
   and the ground of every map built before it showed dark grey, with white specks only on the trees: the snow is

@@ -5,7 +5,7 @@
 # then on GitHub: Releases -> Draft a new release -> new tag vX.Y.Z -> Publish (the description can stay empty; it is
 # filled from CHANGELOG.md). Or from a terminal: gh release create vX.Y.Z --title vX.Y.Z --notes ""
 # Run by hand (Actions tab -> Release -> Run workflow) to test a build without releasing; the exe is then kept as a
-# workflow artifact.
+# workflow artifact. Either way Microsoft Defender scans the exe at the end (the scan job).
 name: Release
 
 on:
@@ -48,6 +48,23 @@ jobs:
           log = open('CHANGELOG.md', encoding='utf-8').read()
           assert re.search(rf'^## v{re.escape(tag)}\b', log, re.M), f'CHANGELOG.md has no "## v{tag}" section'
 
+      # PyInstaller's ready-made starter program is in front of countless other exes, malware too, and some antivirus
+      # programs go by it. One compiled here is only in ours. If that fails, the ready-made one stays.
+      - name: Compile PyInstaller's starter program
+        continue-on-error: true
+        shell: python
+        run: |
+          import hashlib, os, pathlib, re, subprocess, sys
+          import PyInstaller
+          starter = pathlib.Path(PyInstaller.__file__).parent / 'bootloader' / 'Windows-64bit-intel' / 'runw.exe'
+          ready = hashlib.sha256(starter.read_bytes()).hexdigest()
+          pin = re.search(r'^pyinstaller==\S+', open('requirements.txt').read(), re.M).group()
+          subprocess.run([sys.executable, '-m', 'pip', 'install', '--force-reinstall', '--no-deps', '--no-cache-dir',
+                          '--no-binary', 'pyinstaller', pin], env=dict(os.environ, PYINSTALLER_COMPILE_BOOTLOADER='1'), check=True)
+          own = hashlib.sha256(starter.read_bytes()).hexdigest()
+          print(f'ready-made {ready}\ncompiled   {own}')
+          assert own != ready, 'pip installed the ready-made starter program again'
+
       - name: Build the exe
         run: |
           python packaging/make_icon.py
@@ -69,7 +86,8 @@ jobs:
           run = '${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}'
           notes = (m.group(1).strip() + '\n\n' if m else '') + (
               '### Download\n**SkiEO-Map-Creator.exe** (Windows 10/11): one file, no install. Windows may warn because '
-              'it is unsigned: More info, then Run anyway.\n\n'
+              'it is unsigned: More info, then Run anyway. If an antivirus program calls it a trojan, see '
+              '[If something goes wrong](${{ github.server_url }}/${{ github.repository }}#if-something-goes-wrong).\n\n'
               '**SkiEO-Map-Creator-macOS.zip** (Macs with Apple silicon, like the game): unzip it and move '
               '"SkiEO Map Creator.app" to Applications. It is not notarized: the first time, macOS refuses to open it; '
               'then System Settings > Privacy & Security > Open Anyway.\n\n'
@@ -100,6 +118,45 @@ jobs:
           path: |
             dist/SkiEO-Map-Creator.exe
             dist/SHA256SUMS.txt
+
+  # What Microsoft Defender says about the exe with its cloud check on, as on a player's PC (a runner has it off). The exe
+  # is attached by then: this holds nothing up, it is to hear of a false alarm before the players do. A clean result is
+  # no promise: Defender looks harder at a file a player has just downloaded and starts.
+  scan:
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Get the exe
+        run: |
+          if ($env:TAG) { gh release download $env:TAG --pattern SkiEO-Map-Creator.exe }
+          else { gh run download ${{ github.run_id }} --name SkiEO-Map-Creator }
+
+      - name: Scan it with Microsoft Defender
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          Start-Service WinDefend
+          Remove-MpPreference -ExclusionPath C:\, D:\
+          Set-MpPreference -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -DisableBlockAtFirstSeen $false -DisableArchiveScanning $false -PUAProtection Enabled
+          & $mp -SignatureUpdate
+          if ($LASTEXITCODE) { '::warning::Defender could not update its signatures: this scan used older ones.' }
+          & $mp -ValidateMapsConnection | Tee-Object -Variable result
+          if ("$result" -notmatch 'successfully') { '::warning::Defender did not reach its cloud: this scan used its signatures only.' }
+          # the harmless file every antivirus program detects (in two parts, or this file would be one): does the scan work?
+          'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*' | Set-Content -NoNewline test.txt
+          & $mp -Scan -ScanType 3 -File "$PWD\test.txt" -DisableRemediation | Tee-Object -Variable result
+          if ("$result" -notmatch 'Threat +:') { throw 'The scan does not work here: Defender did not find its test file.' }
+          & $mp -Scan -ScanType 3 -File "$PWD\SkiEO-Map-Creator.exe" -DisableRemediation | Tee-Object -Variable result
+          if ("$result" -match 'Threat +:') {
+            throw 'Defender calls the exe a threat (its name is above). Report the false alarm: docs/DEVELOPMENT.md, Releasing.'
+          }
+          if ("$result" -notmatch 'found no threats') { throw 'The scan of the exe failed.' }
 
   # The macOS app (Apple silicon, as the game), after the Windows job: it adds its zip's line to that job's
   # SHA256SUMS.txt on the release. Check its attestation: gh attestation verify SkiEO-Map-Creator-macOS.zip --repo ...

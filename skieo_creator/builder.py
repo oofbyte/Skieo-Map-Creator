@@ -331,15 +331,16 @@ def map_guids(uexp, guids, slug):
 def terrain_material(gd, names):
     """(uasset, uexp) of the map's own terrain material package: the game's compiled M_Terrain instance, out of the
     stock map in the player's game (terrain_material.py), with this Map Creator's material settings"""
-    ua, ue = tmat.extract(gd['stock_umap'], gd['stock_uexp'], names.p_mat)
+    ua, ue = tmat.extract(gd['stock_umap'], gd['terrain'], names.p_mat, gd['terrain_sets'])
     return matp.set_scalars(ua, ue, MATERIAL_OVERRIDES)
 
 
 def material_signature(gd):
-    """what a map's terrain material is made of: the game's compiled instance (it changes when a game update recompiles
-    the game's shaders; a map made before then shows dark grey ground without snow until it is rebuilt) and this Map
-    Creator's settings for it. Kept in map.json; gamedata keeps the current one"""
-    s = tmat.signature(gd['stock_umap'], gd['stock_uexp']) + repr(sorted(MATERIAL_OVERRIDES.items()))
+    """what a map's terrain material is made of: the game's compiled instance with its shaders (a game update that
+    touches the terrain's look replaces them: a map made before then keeps the old look until it is rebuilt, and one
+    made before 1.13.1, without the shaders in it, shows dark grey ground and no snow) and this Map Creator's settings
+    for it. Kept in map.json; gamedata keeps the current one"""
+    s = hashlib.sha1(gd['terrain']).hexdigest() + repr(sorted(MATERIAL_OVERRIDES.items()))
     return hashlib.sha1(s.encode()).hexdigest()[:16]
 
 

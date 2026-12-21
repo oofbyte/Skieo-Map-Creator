@@ -131,36 +131,16 @@ def style_titlebar():
         pass
 
 
-def release_webview_profile(profile):
-    """WebView2 processes of a crashed earlier run can keep the browser profile locked, and the window would then stay
-    blank ('resource in use'). Only one creator runs at a time (single_instance), so any such process is an orphan."""
-    lock = profile / 'EBWebView' / 'lockfile'
-    if not lock.exists():
-        return
-    try:
-        lock.unlink()
-        return
-    except PermissionError:
-        pass
-    except OSError:
-        return
-    log.warning('browser profile is locked by an earlier run, stopping its WebView2 processes')
-    ps = ("Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | "
-          "Where-Object { $_.CommandLine -like '*SkiEO Map Creator*' } | "
-          "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
-    try:
-        subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', ps], timeout=30,
-                       creationflags=0x08000000, capture_output=True)
-    except (OSError, subprocess.SubprocessError):
-        return
-    for _ in range(40):
+def free_profile(profile):
+    """the browser profile to use: this one, or another if WebView2 processes a crashed earlier run left behind still
+    hold it (the window would then stay blank, 'resource in use'). Nothing of the player's is kept in a profile."""
+    for p in [profile] + [profile.with_name('%s-%d' % (profile.name, n)) for n in range(2, 6)]:
         try:
-            lock.unlink()
-            return
-        except PermissionError:
-            time.sleep(0.25)
+            (p / 'EBWebView' / 'lockfile').unlink(missing_ok=True)
+            break
         except OSError:
-            return
+            log.warning('browser profile %s is held by an earlier run', p.name)
+    return p
 
 
 class InitFailure(logging.Handler):
@@ -264,7 +244,7 @@ def main():
                        MB_YESNO | MB_ICONWARNING) == IDYES:
                 webbrowser.open(WEBVIEW2_URL)
             return 1
-        release_webview_profile(profile)
+        profile = free_profile(profile)
         if retry:
             shutil.rmtree(profile, ignore_errors=True)     # a fresh browser profile
         if safe:

@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from PIL import Image  # noqa: E402
 
 from skieo_creator import APP_NAME, api, paths, server  # noqa: E402
-from skieo_creator.main import release_webview_profile, style_titlebar  # noqa: E402
+from skieo_creator.main import free_profile, style_titlebar  # noqa: E402
 
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else 'ui_shots')
 SCEN = sys.argv[2] if len(sys.argv) > 2 else 'search'
@@ -425,8 +425,7 @@ def drive(win):
 
 
 def real_creator_open():
-    """a real creator is running (it holds main.single_instance's mutex) on the same app data, so the same browser
-    profile: release_webview_profile() would stop its WebView2 processes and leave its window blank"""
+    """a real creator is running (it holds main.single_instance's mutex) on the same app data"""
     h = ctypes.windll.kernel32.OpenMutexW(0x00100000, False, 'Local\\SkiEOMapCreator')     # SYNCHRONIZE
     if not h:
         return False
@@ -439,7 +438,6 @@ def main():
     if real_creator_open():
         sys.exit('A Map Creator is open on this PC: close it first, or set LOCALAPPDATA to a scratch folder.')
     paths.setup_logging()
-    release_webview_profile(paths.WEBVIEW)
     if SCEN == '3d-offline':
         for spec in server.LAYERS.values():
             spec['url'] = 'https://tiles.unreachable.invalid/{z}/{x}/{y}.png'
@@ -449,7 +447,7 @@ def main():
                                 background_color='#0b1118')
     bridge._attach(win)
     win.events.shown += style_titlebar
-    webview.start(drive, (win,), gui='edgechromium', private_mode=False, storage_path=str(paths.WEBVIEW))
+    webview.start(drive, (win,), gui='edgechromium', private_mode=False, storage_path=str(free_profile(paths.WEBVIEW)))
 
 
 if __name__ == '__main__':

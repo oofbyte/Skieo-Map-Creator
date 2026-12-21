@@ -1,7 +1,8 @@
-"""Offline checks of the blank-window guard (skieo_creator/main.watch_load) with a stand-in window.
+"""Offline checks of the blank-window guards (skieo_creator/main: watch_load with a stand-in window, free_profile).
 usage: python tests/test_main.py"""
 import logging
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -82,6 +83,24 @@ assert not win.destroyed and not done and not shown
 f = M.InitFailure()
 f.emit(logging.LogRecord('pywebview', logging.ERROR, '', 0, 'some other error', None, None))
 assert f.text is None
+
+# a browser profile that WebView2 processes of an earlier run still hold stays as it is: the window gets another one
+if M.system.WINDOWS:
+    logging.disable(logging.WARNING)
+    with tempfile.TemporaryDirectory() as t:
+        for name in ('webview', 'webview-safe'):
+            p = Path(t) / name
+            assert M.free_profile(p) == p                # the first start: no profile yet
+            locks = [p.with_name(name + n) / 'EBWebView' / 'lockfile' for n in ('', '-2')]
+            for lock in locks:
+                lock.parent.mkdir(parents=True)
+            with open(locks[0], 'w'):
+                assert M.free_profile(p).name == name + '-2'
+                with open(locks[1], 'w'):
+                    assert M.free_profile(p).name == name + '-3'
+                assert locks[0].exists()
+            assert M.free_profile(p) == p and not locks[0].exists()        # let go: only a leftover file, the profile is fine
+    logging.disable(logging.NOTSET)
 
 # macOS: WebKit is part of the system, so no second try and no repair: the reason, then the window closes
 M.system.MAC = True

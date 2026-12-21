@@ -1,6 +1,6 @@
 """Scalar parameter overrides on the map's terrain material instance (the one big LandscapeMaterialInstanceConstant,
 in the map's own terrain material package, terrain_material.py; the map's 1024 per-component instances take it as
-their parent).
+their parent), and its references to the parameter sets in that package, which load them and keep them loaded.
 
 Cooked, unversioned property layout (worked out on the stock assets):
   * LandscapeMaterialInstanceConstant property indices = MaterialInstanceConstant's + 5 (the landscape class's own
@@ -8,13 +8,15 @@ Cooked, unversioned property layout (worked out on the stock assets):
     ScalarParameterValues is 28 (MIC 23; TextureParameterValues is 26 / 31, used by the per-component instances).
   * FScalarParameterValue = header 0x0700 (3 properties) + FMaterialParameterInfo (header 0x0700, FName, u8
     association, i32 index) + f32 value + FGuid ExpressionGUID (left zero, flagged in the zero mask).
+  * ParameterCollectionParameterValues is 33; FParameterCollectionParameterValue is the same with an object reference
+    as the value (in a map's package: to one of its exports).
 Only the material instance's export grows, so the exports after it move by the same amount (they lie back to back).
 """
 import struct
 
 from . import legacy_header as lh
 
-SCALAR_VALUES = 28
+SCALAR_VALUES, COLLECTION_VALUES = 28, 33
 GAME_PRESENT = [15, 19, 38, 47, 49]               # what the game's compiled instance has
 GLOBAL_PARAMETER = 2
 
@@ -73,8 +75,14 @@ def _scalar_value(name_index, value):
     return struct.pack('<HB', 0x0780, 0x04) + info + struct.pack('<f', value)
 
 
+def _collection_value(k, export):
+    """a reference to an export, for a parameter of a name nothing asks for"""
+    return struct.pack('<HBHiiBii', 0x0780, 0x04, 0x0700, 0, k + 1, GLOBAL_PARAMETER, -1, export)
+
+
 def set_scalars(umap, uexp, values):
-    """values {parameter name: float} -> (umap, uexp) with them as overrides on the landscape material instance"""
+    """values {parameter name: float} -> (umap, uexp) with them as overrides on the landscape material instance, which
+    also gets its references to the package's parameter sets"""
     if not values:
         return umap, uexp
     f, names, th, ex = _exports(umap)
@@ -95,7 +103,12 @@ def set_scalars(umap, uexp, values):
     if parent >= 0 or flag != 1:
         raise ValueError('landscape material instance data changed')
     body = struct.pack('<i', len(values)) + b''.join(_scalar_value(names.index(n), float(v)) for n, v in values.items())
-    new = write_header(sorted(present + [SCALAR_VALUES])) + d[hlen:hlen + 5] + body + d[hlen + 5:]
+    present = present + [SCALAR_VALUES]
+    sets = [e['i'] + 1 for e in ex if e['cls'] == 'MaterialParameterCollection']
+    if sets:
+        present.append(COLLECTION_VALUES)
+        body += struct.pack('<i', len(sets)) + b''.join(_collection_value(k, x) for k, x in enumerate(sets))
+    new = write_header(sorted(present)) + d[hlen:hlen + 5] + body + d[hlen + 5:]
     delta = len(new) - len(d)
     uexp = uexp[:o] + new + uexp[o + mic['size']:]
     out = bytearray(umap)

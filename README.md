@@ -131,11 +131,20 @@ sources change later; to get a finer model for a map made before, create it agai
 - **The game crashes when it loads a custom map** (since its December 2026 update, CL9596). The map was made with a
   Map Creator before 1.12. My Maps marks such maps **Rebuild needed** and keeps them out of the game's map list:
   rebuild them.
-- **A custom map's ground is dark grey, without snow, after a game update.** Some game updates (two in December 2026)
-  recompile the game's shaders, and the ground of a map built before can't load its material any more. Since 1.13
-  the Map Creator rebuilds your installed maps by itself after such an update (each takes about as long as when you
-  made it) and installs them once the game is closed: open it after each game update and keep it open until the game
-  is closed, or open it again with the game closed. Maps that aren't installed are rebuilt when you install them.
+- **A custom map's ground is dark grey, without snow, after a game update.** Some game updates (three in December
+  2026) recompile the game's shaders, and the ground of a map built with a Map Creator before 1.13.1 (on macOS: with
+  any) can't load its material any more. Open the Map Creator once with the game closed: it rebuilds your installed
+  maps by itself (each takes about as long as when you made it). On Windows, maps built since 1.13.1 bring their own
+  copy of the shaders and keep their ground and snow through such updates. Only the game's ground overlays (contour
+  lines, wind exposure and so on) don't show on them then, until you open the Map Creator with the game closed: it
+  rebuilds them by itself as well. Maps that aren't installed are rebuilt when you install them.
+- **Your antivirus program calls the Map Creator a trojan.** The exe isn't signed and packs Python and its libraries
+  into one file, as some malware does, so antivirus programs sometimes take it for some. Don't turn yours off: get the
+  exe from this page's releases only, [check it](#verify-a-download), and open an
+  [issue](https://github.com/oofbyte/Skieo-Map-Creator/issues) with the antivirus program's name, the exact name it
+  gives the threat, the file it names and when it warned (at the download, at the start...), so that the false alarm
+  can be reported to its maker. If it has already removed the exe, there is nothing left to check: download it again
+  once the false alarm is cleared.
 - **The game's Mods screen lists your maps under "Installed by another mod manager".** That is how the game shows
   maps the Map Creator installed; they aren't Steam Workshop items and need nothing there. If the game turned a map
   off after it stopped the game, install it again in My Maps.

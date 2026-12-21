@@ -114,8 +114,8 @@ with tempfile.TemporaryDirectory() as tmp:
                                    spec=dict(lat=46.0, lon=7.7, size_m=6000, biome='SwissAlps')))
     assert not v['installed'] and not v['broken'], v
 
-# the terrain material: maps carrying another game version's compiled instance (its shaders recompiled by a game update:
-# dark grey ground, no snow) are "broken" and rebuilt; 1.12.0 kept no signature, so its game fingerprint stands in
+# the terrain material: maps carrying another one than a build now would (the game's shaders were recompiled, or a Map
+# Creator before 1.13.1 put no copies of them in) are "broken" and rebuilt; so are 1.12.0's, which kept no signature
 with tempfile.TemporaryDirectory() as tmp:
     from types import SimpleNamespace
     from skieo_creator import api
@@ -123,7 +123,7 @@ with tempfile.TemporaryDirectory() as tmp:
     me = SimpleNamespace(_gd=gd)
     F = builder.ENTRY_FORMAT
     for rec, stale in ((dict(format=F, material='mat2'), False), (dict(format=F, material='mat1'), True),
-                       (dict(format=F, game_fp='game2'), False), (dict(format=F, game_fp='game1'), True),
+                       (dict(format=F, game_fp='game2'), True),
                        (dict(format=4, game_fp='game1'), False)):     # (an older format is "Rebuild needed" anyway)
         assert api.Api._material_stale(me, rec) == stale, rec
     me = SimpleNamespace(_gd=SimpleNamespace(fp='game2', material=lambda: None))
@@ -133,8 +133,8 @@ with tempfile.TemporaryDirectory() as tmp:
     # not be rebuilt earlier this run, and nothing before the game files are read
     recs = [dict(slug='old', format=F, material='mat1', version=1), dict(slug='ok', format=F, material='mat2'),
             dict(slug='rebuilt', format=F, material='mat2', version=2), dict(slug='notinst', format=F, material='mat1'),
-            dict(slug='fmt4', format=4, game_fp='game1'), dict(slug='v112', format=F, game_fp='game1'),
-            dict(slug='v112ok', format=F, game_fp='game2'), dict(slug='off', format=F, material='mat1'),
+            dict(slug='fmt4', format=4, game_fp='game1'), dict(slug='v112', format=F, game_fp='game2'),
+            dict(slug='off', format=F, material='mat1'),
             dict(slug='failed', format=F, material='mat1')]
     inst = {api.PREFIX + r['slug']: dict(format=r['format'], version=1, files=['ZZZ_MC_%s_P.pak' % r['slug']])
             for r in recs if r['slug'] != 'notinst'}

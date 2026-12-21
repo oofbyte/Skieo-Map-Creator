@@ -5,13 +5,13 @@ from M_Terrain's node graph -- which only the game's developer has; the game hol
 of the game's maps carries an identical copy of it. The Map Creator's template (made from scratch, data/map_template.zip)
 points its landscape at a package of each map's own, /Game/Materials/Terrain/Generated/<slug>/MI_<slug>_Terrain; this
 module makes that package out of the copy in one of the game's maps, read from the player's game when a map is built,
-never shipped.
+never shipped. terrain_shaders.py puts the shaders it names into it.
 
 The instance's data is used as it is (its compiled shader maps carry their own name table): only the package round it
 is new. It keeps the stock map's name and import tables, so every index in the data stays valid; imports the instance
-does not use become references to /Script/Engine (no other game package is loaded with it); one export.
+does not use become references to /Script/Engine (no other game package is loaded with it). One export, and the
+parameter sets the shaders in it name (terrain_shaders.py), which material_params.py makes the instance refer to.
 """
-import hashlib
 import struct
 
 from . import legacy_header as lh
@@ -102,22 +102,37 @@ def find(umap):
     return hits[0]
 
 
-def signature(umap, uexp):
-    """sha1 of the stock map's compiled terrain material instance. Its shader maps name the game's compiled shaders by
-    hash, and a game update that recompiles them (CL9761, CL9944) changes those hashes: a map still carrying the old
-    instance finds no shaders for it and draws its ground without the material, dark grey and without snow"""
-    f, _, _, _ = lh.parse(umap)
-    th = f['total_header_size'][1]
-    _i, ep = find(umap)
-    size, off = struct.unpack_from('<qq', umap, ep + 28)
-    return hashlib.sha1(uexp[off - th:off - th + size]).hexdigest()
+def _export(ua, ue, entry):
+    """the data of the export whose table entry is at entry"""
+    size, off = struct.unpack_from('<qq', ua, entry + 28)
+    off -= lh.parse(ua)[0]['total_header_size'][1]
+    return ue[off:off + size]
 
 
-def extract(umap, uexp, package_name):
-    """(uasset, uexp) of a package holding only the stock map's compiled terrain material instance, named after the
-    package's last path element"""
+def instance(umap, uexp):
+    """the data of the stock map's compiled terrain material instance"""
+    return _export(umap, uexp, find(umap)[1])
+
+
+def parameter_sets(m_terrain, read):
+    """the parameter sets M_Terrain (its uasset) uses: id -> data; read(package name) -> (uasset, uexp)"""
+    f, names, _, _ = lh.parse(m_terrain)
+    at = f['imports_offset'][1]
+    imports = list(struct.iter_unpack('<8i', m_terrain[at:at + IMPORT_SIZE * f['imports_count'][1]]))
+    out = {}
+    for e in imports:
+        if names[e[2]] == 'MaterialParameterCollection':
+            ua, ue = read(names[imports[-e[4] - 1][5]])
+            d = _export(ua, ue, lh.parse(ua)[0]['exports_offset'][1])
+            out[d[2:18]] = d                                 # its first property: StateId
+    return out
+
+
+def extract(umap, data, package_name, sets=()):
+    """(uasset, uexp) of a package holding only the stock map's compiled terrain material instance (data: from
+    instance(), with its shaders put in), named after the package's last path element, and the data of the parameter
+    sets its shaders name (their parameters get whatever names the indices in it hit: only the values count)"""
     f, names, names_off, names_end = lh.parse(umap)
-    th = f['total_header_size'][1]
     io_, ni = f['imports_offset'][1], f['imports_count'][1]
     eo, ne = f['exports_offset'][1], f['exports_count'][1]
     if (f['cell_imports_offset'][1] or f['depends_offset'][1]) - eo != EXPORT_SIZE * ne:
@@ -126,8 +141,7 @@ def extract(umap, uexp, package_name):
     _i, ep = find(umap)
     entry = bytearray(umap[ep:ep + EXPORT_SIZE])
     cls, sup, tpl, outer = struct.unpack_from('<4i', entry, 0)
-    size, off = struct.unpack_from('<qq', entry, 28)
-    data = uexp[off - th:off - th + size]
+    size = len(data)
     first, *counts = struct.unpack_from('<5i', entry, 76)
     pre = list(struct.unpack_from('<%di' % f['preload_count'][1], umap, f['preload_offset'][1]))
     groups, o = [], first
@@ -151,8 +165,17 @@ def extract(umap, uexp, package_name):
             imports[i][:] = neutral
 
     short = package_name.rsplit('/', 1)[1]
-    new_names = list(names) + [n for n in (package_name, short) if n not in names]
+    mpc, cdo = 'MaterialParameterCollection', 'Default__MaterialParameterCollection'
+    new_names = list(names) + [n for n in (package_name, short) + ((mpc, cdo) if sets else ()) if n not in names]
     name_index = new_names.index(short)
+    set_class = set_default = 0
+    if sets:                                                                 # two unused imports: their class, its default
+        a, b = [i for i in range(ni) if i + 1 not in keep and i != script[0]][:2]
+        engine, set_class, set_default = -script[0] - 1, -a - 1, -b - 1
+        for i, pkg, cl, obj in ((a, '/Script/CoreUObject', 'Class', mpc), (b, '/Script/Engine', mpc, cdo)):
+            struct.pack_into('<8i', imports[i], 0, new_names.index(pkg), 0, new_names.index(cl), 0, engine,
+                             new_names.index(obj), 0, 0)
+        groups[1] += range(2, 2 + len(sets))                                 # created before the instance's data is read
     names_blob = b''.join(lh.fstring_bytes(n) + b'\0\0\0\0' for n in new_names)
 
     s = Summary(umap)
@@ -160,8 +183,8 @@ def extract(umap, uexp, package_name):
     n_off = _summary_size(s, package_name)
     i_off = n_off + len(names_blob)
     e_off = i_off + IMPORT_SIZE * ni
-    d_off = e_off + EXPORT_SIZE
-    a_off = d_off + 4
+    d_off = e_off + EXPORT_SIZE * (1 + len(sets))
+    a_off = d_off + 4 * (1 + len(sets))
     p_off = a_off + 4
     preload = [d for g in groups for d in g]
     total = p_off + 4 * len(preload)
@@ -172,12 +195,17 @@ def extract(umap, uexp, package_name):
     struct.pack_into('<qq', entry, 28, size, total)
     struct.pack_into('<8i', entry, 44, 0, 0, 0, 0, 0, 0, 1, 0)              # ..., bIsAsset
     struct.pack_into('<5i', entry, 76, 0, *[len(g) for g in groups])
+    end = total + size
+    for k, d in enumerate(sets):
+        entry += struct.pack('<6iIqq8i5i', set_class, 0, set_default, 0, name_index, k + 1,
+                             RF_PUBLIC_STANDALONE_TRANSACTIONAL, len(d), end, *[0] * 8, -1, *[0] * 4)
+        end += len(d)
 
-    head = s.write(package_name, flags, len(new_names), n_off, (ni, i_off), (1, e_off), d_off, a_off,
-                   (len(preload), p_off), total, total + size)
+    head = s.write(package_name, flags, len(new_names), n_off, (ni, i_off), (1 + len(sets), e_off), d_off, a_off,
+                   (len(preload), p_off), total, end)
     assert len(head) == n_off
-    ua = (head + names_blob + b''.join(bytes(e) for e in imports) + bytes(entry) + struct.pack('<i', 0)
+    ua = (head + names_blob + b''.join(bytes(e) for e in imports) + bytes(entry) + bytes(4 * (1 + len(sets)))
           + struct.pack('<i', 0) + struct.pack('<%di' % len(preload), *preload))
     assert len(ua) == total
     lh.parse(ua)                                                             # reads back
-    return ua, bytes(data)
+    return ua, bytes(data) + b''.join(sets)

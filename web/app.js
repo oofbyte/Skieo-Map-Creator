@@ -258,6 +258,7 @@ function renderGame(g) {
   const banner = $('banner');
   banner.className = 'banner hidden';
   if (!g || !g.found) {
+    S.prepared = undefined;                       // (its drive may come back: its files can need reading again)
     setStatus('bad', 'Game not found', 'Click to show the creator where Ski-E-O is installed');
     banner.className = 'banner';
     banner.innerHTML = 'Ski-E-O! was not found on this computer. If it is installed, show the creator where.' +
@@ -309,7 +310,7 @@ async function prepareGame() {
     startJob(r);
   } finally { S.starting = false; }
 }
-// after a game update that recompiled its shaders, installed maps are rebuilt (their ground would show no snow) and
+// after a game update that recompiled its shaders, installed maps are rebuilt with the new ones and
 // installed when the game is closed: started at start, once the game files are read, and when the game is closed (a
 // few times a session at most; a map that could not be rebuilt is left to its Rebuild button, "Rebuild needed")
 async function refreshMaps() {
@@ -328,7 +329,7 @@ async function refreshMaps() {
 
 const JOB_TITLES = { prepare: 'Preparing', preview: 'Loading terrain', osm: 'Loading the trails and lifts', create: 'Creating map', install: 'Installing',
   uninstall: 'Removing', delete: 'Deleting', rebuild: 'Rebuilding', repair: 'Repairing the map list', update: 'Updating',
-  refresh: 'Updating your maps for the new version of Ski-E-O' };
+  refresh: 'Updating your maps' };
 
 function startJob(j) {
   S.job = j;
@@ -387,13 +388,13 @@ function jobFinished(j) {
     // (the creator installs waiting maps once the game is closed while it is open, or at its next start)
     const wait = r.waiting === 1 ? 'installs once the game is closed and the Map Creator is open'
       : 'install once the game is closed and the Map Creator is open';
-    if (failed.length) toast(`${failed.join(', ')} could not be rebuilt for the new version of Ski-E-O: click Rebuild `
+    if (failed.length) toast(`${failed.join(', ')} could not be rebuilt: click Rebuild `
       + `on ${failed.length === 1 ? 'it' : 'them'} in My Maps.`
       + (r.waiting ? ` ${r.waiting} other ${r.waiting === 1 ? 'map' : 'maps'} ${wait}.` : ''), true, 10000);
-    else if (r.waiting) toast(r.waiting === 1 && n === 1 ? `${r.rebuilt[0]} was rebuilt for the new version of Ski-E-O. `
+    else if (r.waiting) toast(r.waiting === 1 && n === 1 ? `${r.rebuilt[0]} was rebuilt. `
       + `It ${wait}.` : `${r.waiting} ${r.waiting === 1 ? 'map' : 'maps'} ${wait}.`, false, 8000);
-    else if ((r.installed || []).length) toast(r.installed.length === 1 ? r.installed[0] + ' is ready for the new version of Ski-E-O'
-      : r.installed.length + ' maps are ready for the new version of Ski-E-O');
+    else if ((r.installed || []).length) toast(r.installed.length === 1 ? r.installed[0] + ' is up to date'
+      : r.installed.length + ' maps are up to date');
     loadMaps();
   }
   if (j.kind === 'preview') showPreview(r);
@@ -788,8 +789,8 @@ function renderMaps() {
   $('mapsList').innerHTML = S.maps.map((m) => {
     const badge = (m.outdated ? '<span class="badge stale" title="Made for the game before its December 2026 update, '
         + 'which crashes on it: it is left out of the game\'s map list until you rebuild it">Rebuild needed</span>'
-      : m.broken && m.installed ? '<span class="badge stale" title="Ski-E-O was updated since this map was built: its '
-        + 'ground shows dark grey without snow until it is rebuilt for the new version: click Rebuild">Rebuild needed</span>'
+      : m.broken && m.installed ? '<span class="badge stale" title="Ski-E-O or the Map Creator was updated since this map '
+        + 'was built: its ground can turn dark grey, without snow, until you click Rebuild">Rebuild needed</span>'
       : m.pending ? (S.game && S.game.running && !(S.refreshes >= 3)     // (no automatic install after a cancel)
         ? '<span class="badge" title="Rebuilt while Ski-E-O was running: the game still has the old build">'
           + 'Installs when you close Ski-E-O</span>'
@@ -797,8 +798,8 @@ function renderMaps() {
           + 'Not installed yet</span>')
       : m.stale ? '<span class="badge stale">Rebuild recommended</span>'
       : m.installed ? '<span class="badge">Installed</span>'
-      : '<span class="badge off"' + (m.broken ? ' title="Ski-E-O was updated since this map was built: Install '
-        + 'rebuilds it for the new version first"' : '') + '>Not installed</span>')
+      : '<span class="badge off"' + (m.broken ? ' title="Ski-E-O or the Map Creator was updated since this map was '
+        + 'built: Install rebuilds it first"' : '') + '>Not installed</span>')
       + (m.needs_tree_mod ? ' <span class="badge stale" title="Over 1.5 million trees: the game shows them only with '
         + 'Oof\'s Tree Limit turned on in Z\'s Mod Manager">Needs Oof\'s Tree Limit</span>' : '');
     const st = m.stats || {};
