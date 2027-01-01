@@ -2,6 +2,16 @@
 
 Maps made with an older version show **Rebuild recommended** in My Maps: one click on Rebuild gives them the fixes.
 
+## v1.15.0
+- **Fictional mountains.** Choose **Fictional mountain** instead of a real one and the Map Creator makes one up, from edge
+  to edge of the map. Pick one of the game's 26 regions and a shape (a range, a lone peak, twin peaks, a horseshoe bowl, a
+  volcano...), then set the vertical drop, slope, number of peaks, valley width, ravines, cliffs and more. Or press
+  **Sketch it in 3D**, raise and carve the rough outline yourself with brushes, and let it fill in the ridges, valleys,
+  ravines and streams. They come from a small model that learned them from the real mountains of each region; it is part
+  of the Map Creator and runs on your computer's processor (about 10 seconds for a map 8 km wide, 40 for the widest), so
+  it needs no internet and no special graphics card.
+- **3D view.** It starts higher up now, so a mountain at the edge of the map no longer hides the rest.
+
 ## v1.14.0
 - **Works with the game's December 30 update (CL10564).** The update gave the game's map list new fields, so maps could
   not be installed or rebuilt any more, and **Repair map list** failed too ("Something went wrong (AssertionError)").

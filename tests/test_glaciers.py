@@ -98,13 +98,13 @@ every, off = forest(None), forest(m)
 on = {p for p in every if glaciers.on_ice(m, p[0] / SIZE, p[1] / SIZE)}
 assert len(on) > 500 and off == every - on, (len(every), len(on), len(off))
 
-# downloaded once, kept with the map; no question asked where all is below the treeline; a failed download is told apart
+# downloaded once, kept with the map; no question asked where all is below the treeline or made up; a failed download is told apart
 with tempfile.TemporaryDirectory() as tmp:
     asked, job, real = [], types.SimpleNamespace(cancel=net.NEVER), glaciers.fetch
     f = Path(tmp) / 'glaciers.json'
 
-    def ask(peak, biome='SwissAlps'):
-        spec = dict(lat=LAT, lon=LON, size_m=SIZE, biome=biome, slug='x')
+    def ask(peak, biome='SwissAlps', **more):
+        spec = dict(lat=LAT, lon=LON, size_m=SIZE, biome=biome, slug='x', **more)
         api.Api._glaciers(job, spec, peak, f, lambda *a: None)
         return spec['glaciers']
 
@@ -114,6 +114,7 @@ with tempfile.TemporaryDirectory() as tmp:
         glaciers.fetch = busy
         assert ask(1000.0) is None and ask(4000.0) is False and not f.exists()
         glaciers.fetch = lambda *a: asked.append(1) or json.dumps(dict(elements=els)).encode()
+        assert ask(4000.0, fictional=True) is None and not asked
         assert ask(4000.0) is True and ask(4000.0) is True and len(asked) == 1 and f.is_file()
     finally:
         glaciers.fetch = real

@@ -26,6 +26,8 @@ Fan-made; not affiliated with or endorsed by the developers of Ski-E-O!.
   the real elevation: lidar terrain models of 1 to 10 m in the US and in most countries with ski areas (the Alps,
   Scandinavia, Spain, the UK, Japan, New Zealand, Canada and more, see [Elevation data](#elevation-data)), about
   30 m where no open model exists.
+- **Fictional mountains.** No real mountain fits? Pick a region and a shape and set the height, slope, valleys and ravines,
+  or sketch the outline in 3D with brushes: the Map Creator fills it in with ground like the region's real mountains.
 - **Real trails and lifts.** Switch on **Real trails and lifts** and the ski area's runs and lifts from
   OpenStreetMap are built into the map, ready when you start a New Game, each run as wide as its real cut through
   the forest; T-bars, platters, rope tows and magic carpets become the game's own surface lifts. Near the runs the

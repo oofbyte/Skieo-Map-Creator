@@ -20,8 +20,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import (APP_NAME, VERSION, biomes, builder, canopy, dem, gamedata, geo, glaciers, install, net, oldmods, paths, resort,
-               server, system, trees, update)
+from . import (APP_NAME, VERSION, biomes, builder, canopy, dem, fictional, gamedata, geo, glaciers, install, net, oldmods,
+               paths, resort, server, system, trees, update)
 
 log = logging.getLogger(__name__)
 GAME_URL = 'steam://rungameid/' + install.APP_ID
@@ -41,10 +41,11 @@ PHOTON = 'https://photon.komoot.io/api/?limit=12&q='
 NOMINATIM = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&q='
 MIN_KM, MAX_KM = 3.0, 20.0                  # same 2017x2017 grid at every size: ~10 m between points at 20 km
 MAP_DEM = 'dem.npy'                         # a map's heights, in its folder (Rebuild builds on them again)
+MAP_MADE = 'fictional.json'                   # a made-up mountain's settings and sketch, to change it later
 PREFIX = 'mc_'
 ORDER_BASE = 1000
 BASE_MARGIN = 40                            # grid cells: the base area (ticket office + parking) stays this far inside
-SETTING_KEYS = ('units', 'layer', 'view')
+SETTING_KEYS = ('units', 'layer', 'view', 'made')
 # resort names: plain letters / digits / space and a little punctuation (the page turns accents into plain letters)
 NAME_CHARS = re.compile(r"[A-Za-z0-9 '.&()\-]+")
 NAME_RULE = "Names can use letters A-Z, numbers, spaces and - ' . & ( )"
@@ -56,7 +57,7 @@ class UserError(Exception):
 
 def _friendly(e):
     if isinstance(e, (UserError, install.InstallError, gamedata.GameDataError, dem.DemError, net.NetError,
-                      builder.BuildError, resort.ResortError, update.UpdateError)):
+                      builder.BuildError, resort.ResortError, update.UpdateError, fictional.SketchError)):
         return str(e)
     if isinstance(e, MemoryError):
         return 'Your PC ran out of memory while building the map. Close other programs and try again.'
@@ -197,6 +198,7 @@ class Api:
             self._clean_incomplete()
         return dict(version=VERSION, app=APP_NAME, game=self._game_status(), biomes=biomes.listing(),
                     settings={k: self._settings.get(k) for k in SETTING_KEYS}, maps=self._maps(), token=server.TOKEN,
+                    fictional=fictional.options(),
                     limits=dict(min_km=MIN_KM, max_km=MAX_KM, min_trees=trees.MIN_TREES, max_trees=trees.max_trees(MAX_KM),
                                 trees_per_km2=trees.TREES_PER_KM2, tree_cap=trees.TREE_BUDGET,
                                 min_slope=trees.MIN_TREE_SLOPE,
@@ -424,18 +426,41 @@ class Api:
     # ------------------------------------------------------------ preview
 
     @_safe
-    def preview(self, lat, lon, size_km):
+    def sketch(self, made, size_km):
+        """the rough shape the settings stand for, for the sketch view to start from"""
+        size_m = float(size_km) * 1000.0
+        p = fictional.clean(dict(made, sketch=None), size_m)
+        return dict(sketch=fictional.encode(fictional.shape(p, size_m)), vert_m=p['vert_m'])
+
+    @_safe
+    def made_of(self, slug):
+        """the settings a made-up map was grown from"""
+        self._record(slug)
+        try:
+            return dict(made=json.loads((paths.MAPS / slug / MAP_MADE).read_text(encoding='utf-8')))
+        except (OSError, ValueError):
+            raise UserError('The settings this mountain was made with are missing. The map itself still works.')
+
+    @_safe
+    def preview(self, lat, lon, size_km, made=None):
+        """the terrain of the square: the real one, or with `made` (fictional.clean's settings) a made-up mountain"""
         lat, lon, size_km = float(lat), float(lon), float(size_km)
         if not (MIN_KM <= size_km <= MAX_KM):
             raise UserError('The area must be between %g and %g km wide.' % (MIN_KM, MAX_KM))
         if abs(lat) > 84:
             raise UserError('Elevation data does not cover the polar regions.')
-        return self._run('preview', lambda job: self._do_preview(job, lat, lon, size_km))
+        if made:
+            fictional.clean(made, size_km * 1000.0)
+        return self._run('preview', lambda job: self._do_preview(job, lat, lon, size_km, made))
 
-    def _do_preview(self, job, lat, lon, size_km):
+    def _do_preview(self, job, lat, lon, size_km, made=None):
         size_m = size_km * 1000.0
         notes = []
-        d, src = dem.load(lat, lon, size_m, job.cancel, lambda f, t: job.progress(0.75 * f, t), notes=notes)
+        if made:
+            d, src = fictional.generate(fictional.clean(made, size_m), size_m, job.cancel,
+                                      lambda f, t: job.progress(0.75 * f, t)), 'fictional'
+        else:
+            d, src = dem.load(lat, lon, size_m, job.cancel, lambda f, t: job.progress(0.75 * f, t), notes=notes)
         job.progress(0.78, 'Analysing the terrain...')
         H, fr = builder.heights(d, size_m)
         slope = builder.slope_deg(H, fr)
@@ -455,14 +480,17 @@ class Api:
             warnings.append('This area is very flat (%.0f m of relief). Pick an area with a hill or mountain.' % relief)
         if float((slope > 45).mean()) > 0.25:
             warnings.append('A lot of this area is cliffs steeper than 45 degrees. Skiers need gentler slopes.')
-        self._preview = dict(lat=lat, lon=lon, size_km=size_km, dem=d, src=src, base=[float(blat), float(blon)])
+        self._preview = dict(lat=lat, lon=lon, size_km=size_km, dem=d, src=src, base=[float(blat), float(blon)], made=made)
+        defaults = biomes.defaults(float(blat), float(blon))
+        if made:
+            defaults.update(biome=made['region'], near=None)
         src_name, src_credit = dem.describe(src)
         return dict(lat=lat, lon=lon, size_km=size_km, source=src_name, source_id=src,
                     credit=src_credit, peak_m=float(d.max()), base_m=float(d.min()),
                     relief_m=relief, mean_slope=float(slope.mean()), steep=float((slope > 35).mean()),
                     base=[float(blat), float(blon)], diorama=_data_url(dio, 'JPEG', 82), shade=_data_url(shade, 'PNG'),
                     grid=dict(step_m=fr.sp * step, n=len(grid), data=grid), warnings=warnings,
-                    defaults=biomes.defaults(float(blat), float(blon)))
+                    defaults=defaults, made=bool(made))
 
     @_safe
     def osm(self):
@@ -594,7 +622,7 @@ class Api:
                     acres=int(np.clip(int(params.get('acres') or 0) or self._acres(size_m), 10, 50000)),
                     base_rc=[row, col], base_latlon=[float(base[0]), float(base[1])],
                     source=pv['src'], seed=secrets.randbelow(2 ** 31 - 1) + 1, tg=secrets.randbelow(2 ** 31 - 2) + 1,
-                    game=st, osm=osm, osm_skip=osm_skip)
+                    game=st, osm=osm, osm_skip=osm_skip, made=pv.get('made'))
 
     @staticmethod
     def _acres(size_m):
@@ -611,6 +639,9 @@ class Api:
         if p['osm']:                       # kept with the map, so a rebuild makes the same trails and lifts
             paths.atomic_write(paths.MAPS / slug / 'osm.json', p['osm'])
             spec.update(osm=True, osm_skip=p['osm_skip'])
+        if p['made']:
+            paths.atomic_write(paths.MAPS / slug / MAP_MADE, json.dumps(p['made']).encode('utf-8'))
+            spec['fictional'] = True
         d = self._preview['dem'] if self._preview else None
         if d is None:
             d, _ = dem.load(p['lat'], p['lon'], p['size_m'], job.cancel, lambda f, t: job.progress(0.05 + 0.1 * f, t), prefer=p['source'])
@@ -653,8 +684,10 @@ class Api:
     def _glaciers(job, spec, peak_m, f, progress):
         """the real glaciers of the map's square, downloaded once and kept with the map (a rebuild has the same ice);
         spec['glaciers']: True, there is data (maybe of no glacier); False, the download failed (the map is built without
-        and shows "Rebuild recommended"); None, all of the map is below the treeline, where there are none"""
-        spec['glaciers'] = None if peak_m < biomes.default_treeline(spec['biome'], spec['lat']) else True
+        and shows "Rebuild recommended"); None, there are none: all of the map is below the treeline, or the mountain is made
+        up (the real ice of the place it was put on would lie anywhere on it)"""
+        low = peak_m < biomes.default_treeline(spec['biome'], spec['lat'])
+        spec['glaciers'] = None if low or spec.get('fictional') else True
         if not spec['glaciers'] or f.is_file():
             return
         try:
@@ -677,6 +710,10 @@ class Api:
         except (OSError, ValueError):
             pass
         c = a + (b - a) * 0.15
+        if d is None and s.get('fictional'):
+            made = json.loads((paths.MAPS / slug / MAP_MADE).read_text(encoding='utf-8'))
+            d = fictional.generate(fictional.clean(made, s['size_m']), s['size_m'], job.cancel,
+                                 lambda f, t: job.progress(a + (c - a) * f, t))
         if d is None:
             d, _ = dem.load(s['lat'], s['lon'], s['size_m'], job.cancel,
                             lambda f, t: job.progress(a + (c - a) * f, t), prefer=s['source'])
@@ -802,7 +839,8 @@ class Api:
                     outdated=outdated, broken=broken, pending=pending, needs_tree_mod=needs_tree_mod,
                     lat=s['lat'], lon=s['lon'], size_km=s['size_m'] / 1000.0, biome=biome,
                     biome_label=biomes.BIOMES.get(biome, {}).get('label', biome), stats=rec.get('stats', {}),
-                    thumb=_data_url(Image.open(thumb), 'JPEG', 80) if thumb.is_file() else None)
+                    thumb=_data_url(Image.open(thumb), 'JPEG', 80) if thumb.is_file() else None,
+                    made=bool(s.get('fictional')))
 
     def _there(self, m):
         """the files of the installed map m are in ~mods (not turned off by the game or removed by hand)"""

@@ -112,6 +112,12 @@ def nearest(lat, lon):
     return best[0], best[3], geo.haversine_km(lat, lon, best[1], best[2])
 
 
+def place(biome):
+    """where a made-up mountain of the biome goes unless the player moves it: near its first resort, not on it"""
+    s = next(s for s in STOCK if s[3] == biome)
+    return [round(s[1] + 0.15, 3), round(s[2] + 0.15, 3)]
+
+
 def default_treeline(biome, lat):
     a, b, lat0 = BIOMES[biome]['treeline']
     return max(0.0, a + b * (abs(lat) - lat0))
@@ -137,5 +143,5 @@ RENAMED = {'Alps': 'SwissAlps'}
 
 
 def listing():
-    return [dict(id=k, label=v['label'], snow=v['snow'], snow_in=SNOWFALL_IN.get(k))
+    return [dict(id=k, label=v['label'], snow=v['snow'], snow_in=SNOWFALL_IN.get(k), place=place(k))
             for k, v in sorted(BIOMES.items(), key=lambda kv: kv[1]['label'])]

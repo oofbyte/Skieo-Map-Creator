@@ -21,6 +21,13 @@ For players, see the [README](../README.md).
    on again, and the ids of the sources it was made from (`'ca_bc_lidar+mapterhorn'`), which a map made before the
    heights were kept loads again (the old `'3dep'`, `'3dep2'` and `'terrarium'` give the terrain of 1.10 bit for bit);
    `dem_sources.VERSION` goes up when sources change.
+   A **fictional mountain** (`fictional.py`) takes this step's place: a height grid like `dem.load`'s, grown from a rough
+   sketch (a ready shape, or the player's from the sketch view, `web/sketch3d.js`) by simulated river erosion, then
+   given the ground of the region's real mountains by a small neural network (`grower.py`, numpy only, on the
+   processor; weights in `data/mountains.npz`). Should the network fail, the erosion does it all. `PARAMS`
+   there is the one list of the page's values (`web/fictional.js` makes the sliders from it) and `REGIONS` holds each
+   biome's measured vertical drop, valley height and slopes. The map keeps its settings in `fictional.json`; the same
+   settings and seed give the same mountain.
 2. **The template and the game's data**: every map is the Map Creator's own template (`data/map_template.zip`), made from
    scratch in the mod kit and laid out like the game's own maps: a level (landscape of 32 x 32 components, the
    environment settings, the edge wall, the game mode and the shared level), a forest, map
@@ -230,7 +237,7 @@ python packaging/make_save_template.py <a .sav with a ticket office> <out>\SkiRe
 
 | Path | What |
 |---|---|
-| `skieo_creator/` | app: `main.py` (window), `api.py` (calls from the page), `system.py` (Windows / macOS differences), `builder.py`, `trees.py`, `dem.py` and `dem_sources.py` (elevation), `crs.py` (map projections), `cog.py` (GeoTIFFs over range requests), `install.py`, `oldmods.py`, `update.py` ... |
+| `skieo_creator/` | app: `main.py` (window), `api.py` (calls from the page), `system.py` (Windows / macOS differences), `builder.py`, `trees.py`, `dem.py` and `dem_sources.py` (elevation), `fictional.py` and `grower.py` (made-up mountains and the model that details them), `crs.py` (map projections), `cog.py` (GeoTIFFs over range requests), `install.py`, `oldmods.py`, `update.py` ... |
 | `skieo_creator/engine/` | writers for the cooked map data (heightmaps, providers, bounds, collision, frame, headers, materials), the terrain material package (`terrain_material.py`), the check of the game's map layout (`stockcheck.py`) |
 | `web/` | the UI (HTML / CSS / JS) and vendored Leaflet + three.js |
 | `data/` | `map_template.zip`, the map template (see above); `save_template.bin` and `resort_templates.bin`, blank save records (from `packaging/make_save_template.py` and `make_resort_templates.py`); `cacert.pem`, Mozilla's root certificates (certifi's file, `net._tls`); the tree meshes, patterns and forest statistics |
@@ -239,6 +246,7 @@ python packaging/make_save_template.py <a .sav with a ticket office> <out>\SkiRe
 | `docs/` | this file and the README's screenshots |
 | `tests/ui_drive.py` | scripted UI sessions with screenshots (`search`, `3d`, `3d-offline`, `numbox`, `osm`, ...) |
 | `tests/test_resort.py` | self-check of the trail and lift import rules on made-up data |
+| `tests/test_fictional.py` | self-check of the made-up mountains: settings, the same seed, slopes, water runs off, the model and what happens without it, mountains from edge to edge, a sketch stays where it was drawn (no game, no downloads) |
 | `tests/test_trees.py` | self-check of the forest on a made-up mountain (no game, no downloads) |
 | `tests/test_dem.py` | self-check of reading where the USGS elevation image really is (its GeoTIFF tags) |
 | `tests/test_elevation.py` | self-check of the map projections against published coordinates, sampling a raster from its projection, merging sources, the COG reader and its decoders |

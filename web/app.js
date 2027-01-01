@@ -12,7 +12,7 @@ const S = {
   units: 'ft', layer: 'topo', game: null, biomes: [], limits: { min_km: 3, max_km: 20 },
   sq: { lat: 45.92, lon: 6.88, km: 8 }, preview: null, osm: null, job: null, maps: [], overlayOn: true,
   touched: { biome: false, treeline: false, snow: false, name: false }, suggestName: '',
-  dragging: false, busyPoll: null,
+  dragging: false, busyPoll: null, made: null, fan: null,
 };
 
 async function call(name, ...args) {
@@ -127,6 +127,7 @@ function drawSquare() {
   showNum('size');
   $('areaMeta').textContent = `${S.sq.lat.toFixed(5)}, ${S.sq.lon.toFixed(5)}`;
   fitTrees();
+  fanRender();
 }
 
 // the slider goes up to the game's own forest density for the map's size, at most the tree cap unless experimental
@@ -170,14 +171,15 @@ function moveSquare(lat, lon) {
 let viewTimer = null;
 function areaChanged() {
   const p = S.preview;
-  const same = p && Math.abs(p.lat - S.sq.lat) < 1e-7 && Math.abs(p.lon - S.sq.lon) < 1e-7 && Math.abs(p.size_km - S.sq.km) < 1e-9;
+  const same = p && Math.abs(p.lat - S.sq.lat) < 1e-7 && Math.abs(p.lon - S.sq.lon) < 1e-7 && Math.abs(p.size_km - S.sq.km) < 1e-9
+    && p.key === fanKey();
   if (p && !same) {
     S.preview = null;
     if (overlay) { map.removeLayer(overlay); overlay = null; }
     clearOsm();
     $('overlayBtn').disabled = true;
     lockTerrain(true);
-    toast('The area changed. Press "Load terrain" to load it.');
+    toast(fanOn() ? 'Press "Grow the Mountain" to see the change.' : 'The area changed. Press "Load terrain" to load it.');
   }
   updateButtons();
   clearTimeout(viewTimer);
@@ -245,7 +247,8 @@ function updateButtons() {
   const ready = g && g.found;
   $('loadBtn').disabled = busy();
   $('createBtn').disabled = busy() || !S.preview || !ready || !$('name').value.trim() || S.nameBad;
-  $('size').disabled = $('sizeOut').disabled = $('osm').disabled = busy();
+  $('size').disabled = $('sizeOut').disabled = $('osm').disabled = $('fan').disabled = busy();
+  document.querySelectorAll('[data-made]').forEach((b) => { b.disabled = busy(); });
   document.querySelectorAll('.mact .link').forEach((b) => { b.disabled = busy(); });
   $('updBtn').disabled = busy();
 }
@@ -417,13 +420,16 @@ $('cancelBtn').onclick = () => call('cancel');
 $('loadBtn').onclick = async () => {
   hideHint();
   $('doneBox').classList.add('hidden');
-  const r = await call('preview', S.sq.lat, S.sq.lon, S.sq.km);
-  if (!r.ok) return errorBox(r.error);
+  S.askedKey = fanKey();
+  const r = await call('preview', S.sq.lat, S.sq.lon, S.sq.km, fanOn() ? fanArgs() : null);
+  if (!r.ok) { S.show3d = false; return errorBox(r.error); }
   startJob(r);
 };
 
 function showPreview(p) {
   S.preview = p;
+  p.key = S.askedKey;
+  if (p.made) S.suggestName = fanName();
   lockTerrain(false);
   $('diorama').src = p.diorama;
   $('dioEmpty').classList.add('hidden');
@@ -446,9 +452,11 @@ function showPreview(p) {
   if (!S.touched.name && S.suggestName) $('name').value = S.suggestName;
   checkName();
   updateButtons();
-  $('cardSettings').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  $(p.made ? 'cardTerrain' : 'cardSettings').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   clearOsm();
-  if ($('osm').checked) startOsm();
+  if ($('osm').checked && !p.made) startOsm();
+  if (S.show3d) $('photo').onclick();
+  S.show3d = false;
 }
 
 /* ------------------------------------------------------------ real trails and lifts (OpenStreetMap) */
@@ -540,7 +548,8 @@ function applyDefaults(d) {
   if (!d) return;
   S.defaults = d;
   if (!S.touched.biome) $('biome').value = d.biome;
-  $('biomeHint').textContent = `Automatic: nearest real resort in the game is ${d.near} (${d.near_km.toLocaleString('en-US')} km)`;
+  $('biomeHint').textContent = d.near ? `Automatic: nearest real resort in the game is ${d.near} (${d.near_km.toLocaleString('en-US')} km)`
+    : 'Automatic: the region of your fictional mountain';
   if (!S.touched.treeline) $('treeline').value = autoTreeline();
   if (!S.touched.snow) $('snow').value = (d.snows || {})[$('biome').value] ?? d.snow;
   renderSettings();
@@ -623,15 +632,16 @@ function commitNum(key) {
   }
   showNum(key, true);
 }
-Object.entries(NUMS).forEach(([key, n]) => {
-  const box = $(n.box);
+function bindNum(key) {
+  const box = $(NUMS[key].box);
   box.onfocus = () => box.select();
   box.onkeydown = (e) => {
     if (e.key === 'Enter') { e.preventDefault(); commitNum(key); box.blur(); }
     if (e.key === 'Escape') { showNum(key, true); box.blur(); }
   };
   box.onblur = () => commitNum(key);
-});
+}
+Object.keys(NUMS).forEach(bindNum);
 function autoTreeline() {
   const d = S.defaults;
   return d ? (d.treelines || {})[$('biome').value] ?? d.treeline : 0;
@@ -826,6 +836,7 @@ async function mapAction(slug, a) {
   const m = S.maps.find((x) => x.slug === slug);
   if (!m || busy()) return;
   if (a === 'show') {
+    if (m.made ? !await fanShow(slug) : fanOn() && fanSwitch(false)) return;
     S.sq.km = m.size_km; $('size').value = m.size_km;
     moveSquare(m.lat, m.lon); fitSquare();
     return;
@@ -941,6 +952,7 @@ async function start() {
     map.setView([S.sq.lat, S.sq.lon], 11);
   }
   $('size').min = S.limits.min_km; $('size').max = S.limits.max_km; $('size').value = S.sq.km;
+  fanInit(r.fictional, st.made);
   drawSquare();
   renderUnits();
   renderGame(r.game);

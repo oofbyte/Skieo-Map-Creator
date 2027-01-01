@@ -180,7 +180,7 @@ async function topoTexture(bbox, opts, onProgress) {
 function resetView() {
   const s = R.data.size_m, range = (R.data.hmax - R.data.hmin) * R.exag;
   R.controls.target.set(0, range * 0.35, 0);
-  R.camera.position.set(-s * 0.62, range * 0.35 + s * 0.62, s * 0.78);
+  R.camera.position.set(-s * 0.62, range * 1.2 + s * 0.62, s * 0.78);      // over a mountain at the near edge
   R.controls.update();
 }
 

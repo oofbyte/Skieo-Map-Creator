@@ -48,5 +48,7 @@ Map and elevation data (downloaded while you use the app)
   - Regione Piemonte, DTM 5 m ICE 2009-2011 (CC BY 4.0); Regione Lombardia, DTM 5x5 (ed. 2015)
   - Tarquini S. et al. (2023), TINITALY 1.1, INGV, CC BY 4.0, doi:10.13127/tinitaly/1.1
 * Elevation elsewhere: Terrain Tiles on AWS Open Data (Mapzen; sources include SRTM, GMTED2010, ETOPO1, 3DEP and others)
+* The mountain model (data/mountains.npz, for fictional mountains) was trained on Mapterhorn's elevation round 70 ski
+  resorts (see above); it holds none of that elevation itself
 * Tree canopy heights (to leave out glades and size the runs): Meta and World Resources Institute (WRI), Global Canopy Height Map v2,
   CC BY 4.0, on AWS Open Data -- https://registry.opendata.aws/dataforgood-fb-forests/

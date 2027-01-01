@@ -354,6 +354,8 @@ def register(src):
 def describe(src_id):
     """(name, credit) of a source id from load(), several joined"""
     from . import dem_sources                                     # noqa: F401  (registers the sources)
+    if src_id == 'fictional':
+        return 'Fictional mountain', ''
     parts = [SOURCES[s] for s in src_id.split('+') if s in SOURCES]
     if not parts:
         return src_id, ''
